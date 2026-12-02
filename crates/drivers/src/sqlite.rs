@@ -577,7 +577,7 @@ mod tests {
             "SELECT * FROM orders WHERE status = 'paid'"
         );
         assert!(extras.enums.is_empty() && extras.routines.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -639,7 +639,7 @@ mod tests {
         let columns = session.list_columns().await.unwrap();
         assert_eq!(columns.len(), 3);
         assert!(columns[0].primary_key);
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
     }
 
     #[tokio::test(flavor = "multi_thread")]

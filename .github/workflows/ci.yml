@@ -120,7 +120,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests (incl. UI tests; live tests skip)
         if: env.WARM != 'true'
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
   tests:
     runs-on: ubuntu-latest

@@ -203,7 +203,7 @@ paid (view)
             .unwrap(),
         "SELECT * FROM orders WHERE status = 'paid'"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -232,7 +232,7 @@ async fn reads_rows_through_the_gate() {
         .unwrap(),
         "id\tempty\n1\tNULL\n2\tNULL\n(2 rows, more not shown)"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -276,7 +276,7 @@ async fn writes_are_never_run() {
         panic!("a failure");
     };
     assert!(message.contains("nope"), "{message}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -358,7 +358,7 @@ async fn a_cut_cell_is_read_whole_from_tangul_s_copy() {
             "the cell isn't JSON; leave out path".into()
         ))
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -511,7 +511,7 @@ async fn proposals_open_for_the_user_and_never_run() {
         .unwrap(),
         "n\n4\n(1 row)"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 /// `ctx` with a sink that keeps what run_readonly shows.
@@ -636,7 +636,7 @@ async fn a_read_is_shown_to_the_user_whole() {
         Err(ToolError::NotAllowed(_))
     ));
     assert_eq!(shown.lock().unwrap().len(), before);
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -710,7 +710,7 @@ async fn a_bookmark_runs_by_name() {
             (None, "failed"),
         ]
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -766,7 +766,7 @@ async fn profiles_a_column_from_a_sample() {
             "column colour; describe_table lists them".into()
         ))
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -795,7 +795,7 @@ async fn a_profile_is_sampled_once() {
         first
     );
     assert!(first.starts_with("users.email: 2 rows"), "{first}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -829,7 +829,7 @@ async fn statistics_only_read_no_values() {
             .unwrap(),
         "Nothing matches \"cancelled\"."
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -846,7 +846,7 @@ async fn bookmarks_are_listed_with_their_sql() {
             "connection other; available: shop".into()
         ))
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -958,7 +958,7 @@ async fn schema_only_sees_structure_and_never_a_row() {
             tool("propose_sql", "ran"),
         ]
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 // The assistant's conversation: a scripted model calls the tools as a provider's
@@ -1070,7 +1070,7 @@ async fn a_write_asked_for_by_the_model_is_refused_and_nothing_changes() {
     );
     assert!(results(2).ends_with(r#""content":"n\n4\n(1 row)","is_error":false}]}]"#));
     assert!(seen[0].system.contains("working on shop"));
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
