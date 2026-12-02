@@ -346,7 +346,7 @@ async fn a_client_lists_and_calls_the_tools() {
     );
     drop(calls);
     server.stop();
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 /// What Claude Code speaks: no handshake, the version in every request, and a list
@@ -441,7 +441,7 @@ async fn the_latest_protocol_gets_a_cacheable_list() {
     .await
     .unwrap();
     server.stop();
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -476,5 +476,5 @@ async fn only_with_the_token_and_not_from_browsers() {
     .unwrap();
     assert!(calls.lock().unwrap().is_empty());
     server.stop();
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }

@@ -139,7 +139,7 @@ async fn tabs_pass_the_gate() {
         .await
         .unwrap();
     assert!(error.contains("time limit"), "{error}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -203,7 +203,7 @@ async fn query_returns_the_whole_result() {
         .await
         .unwrap_err();
     assert_eq!(error.message, "not connected");
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -258,7 +258,7 @@ async fn assistant_writes_are_proposed_never_run_and_audited() {
             ("assistant", "ran"),
         ]
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -366,7 +366,7 @@ async fn a_batch_runs_reads_in_order_and_one_failing_costs_the_others_nothing() 
             ("board", "refused", "DROP TABLE t"),
         ]
     );
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
 
 #[test]
@@ -405,5 +405,5 @@ async fn the_schema_comes_first_then_the_rest() {
     // … then all of it.
     assert!(schemas[1].0);
     assert_eq!(schemas[1].1.indexes[0].name, "t_x");
-    std::fs::remove_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
 }
