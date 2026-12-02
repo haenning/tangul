@@ -16,12 +16,15 @@ serde_json = { version = "1.0.151", features = ["preserve_order"] }
 tangul-core = { path = "../core" }
 toml = "1.1.6"
 
-# Passwords live in the macOS Keychain. Other platforms get keyring's in-memory mock
-# store (dev only; passwords are not persisted there).
+# Passwords live in the macOS Keychain, on Windows (testing only) in the Credential
+# Manager. Linux gets keyring's in-memory mock store (dev only; nothing is kept).
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
 keyring = "3"
 
 [lints]
