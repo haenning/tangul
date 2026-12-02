@@ -9,8 +9,9 @@ name: CI
 #   (badges, tests.json, summary.md)
 # - update-macos: the updater's tests where its install runs, every update that must
 #   never be installed among them
-# - windows: clippy on Windows, so it keeps building there (testing only: nothing is
-#   run or packaged; see CONTRIBUTING.md, "Windows")
+# - windows: clippy and the tests on Windows (without databases: live tests skip),
+#   so it keeps building and working there (testing only: nothing is packaged; see
+#   CONTRIBUTING.md, "Windows")
 #
 # Tested once per step, before it is taken: a pull request's run tests its merge
 # into the target (what the target becomes). Into dev: each change; dev → main: all
@@ -99,11 +100,12 @@ jobs:
       - name: tangul-update's tests
         run: cargo test -p tangul-update
 
-  # Builds on Windows (clippy, every crate and test): code behind cfg(windows) is
-  # checked nowhere else. Nothing runs; Windows is for testing only.
+  # Clippy and the tests on Windows: code behind cfg(windows) is checked nowhere
+  # else. No databases (Windows runners have no Linux containers): live tests skip.
+  # Windows is for testing only; nothing is packaged.
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install toolchain (rust-toolchain.toml)
@@ -116,6 +118,9 @@ jobs:
       # WARM: the build for the cache.
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (incl. UI tests; live tests skip)
+        if: env.WARM != 'true'
+        run: cargo test --workspace
 
   tests:
     runs-on: ubuntu-latest
