@@ -298,8 +298,8 @@ explicit OK, and keep them covered by tests.
   message. In a pull request into `dev` it has no effect.
 - Commit messages in lower case (the subject and the text; names as they are spelled).
 - CI (`.github/workflows/ci.yml`) tests on pull requests into `dev` and `main` (their
-  merge into the target): every crate's tests once, on Linux, with coverage, and the
-  updater on macOS. Merging and releasing test nothing again; a push to `main` only
+  merge into the target): every crate's tests once, on Linux, with coverage, the
+  updater on macOS, and clippy and the tests (no live ones) on Windows. Merging and releasing test nothing again; a push to `main` only
   builds for the cache. The `dev` → `main` pull request publishes the badges.
   CodeQL (`.github/workflows/codeql.yml`, not GitHub's default setup): workflows and
   scripts on every pull request, Rust only on pull requests into `main`, on `main` and
