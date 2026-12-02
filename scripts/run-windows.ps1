@@ -1,7 +1,6 @@
 # `make run-dev` for Windows without make (PowerShell): starts the dev databases
 # (Docker Desktop) and runs the app with the dev profiles only (target\dev-config).
-# Testing only: no app is built or installed, and passwords are not kept (see
-# CONTRIBUTING.md, "Windows").
+# Testing only: no app is built or installed (see CONTRIBUTING.md, "Windows").
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 

@@ -85,11 +85,9 @@ Without `make`, in PowerShell: `.\scripts\run-windows.ps1`.
 
 What differs from macOS:
 
-- **Passwords are not kept.** As on Linux, secrets go to an in-memory store and are
-  gone when the app quits; the dev databases need none. Real storage would be the
-  Windows Credential Manager, but it holds at most 2,560 bytes per item, and tangul
-  keeps all secrets in one item (`crates/data/src/secrets.rs`): that needs one item per
-  secret, or the secrets split across items, first.
+- **Passwords** are kept in the Windows Credential Manager, one item per secret (an
+  item holds at most 2,560 bytes; macOS keeps them all in one Keychain item:
+  `crates/data/src/secrets.rs`).
 - **No menu bar.** Its items are reachable without it: by their keys (ctrl instead of
   cmd) or, for New Database, the app's own button.
 - **SSH agent:** Windows' OpenSSH agent ("OpenSSH Authentication Agent" service), else

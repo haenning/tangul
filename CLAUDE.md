@@ -22,7 +22,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   logic here
 - `crates/tunnel`: SSH tunnels
 - `crates/data`: everything stored on disk, no UI (profiles; their secrets in one
-  Keychain item, `secrets.rs`, so an update asks once; `local.db`
+  Keychain item, `secrets.rs`, so an update asks once; on Windows one Credential
+  Manager item each; `local.db`
   incl. the assistant's chats and snippets (`my-first-snippet` comes from a migration,
   so deleting it is for good), `metrics.db`, `settings.json`, color themes: `themes.rs`,
   the built-in ones in `crates/data/themes/`, the user's in the `themes` folder next to

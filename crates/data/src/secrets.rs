@@ -8,6 +8,10 @@
 //! account). The first time, every account tangul knows is moved into the one item,
 //! and an old item is deleted only once the one item holds its secret. One that
 //! can't be read then (e.g. "Deny") stays and is moved when it is next needed.
+//!
+//! On Windows (testing only) each secret is an item of its own in the Credential
+//! Manager: an item holds at most 2,560 bytes, and Windows never asks before a read,
+//! so one item would gain nothing there.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -26,7 +30,8 @@ pub(crate) trait Store: Send + Sync {
     fn delete(&self, service: &str, account: &str);
 }
 
-/// The Keychain (keyring's mock store on other platforms: nothing is kept).
+/// The Keychain, on Windows the Credential Manager (keyring's mock store elsewhere:
+/// nothing is kept).
 struct Keychain;
 
 impl Store for Keychain {
@@ -60,6 +65,8 @@ enum State {
     /// It couldn't be read (denied, or not a JSON object): never written, so
     /// nothing in it is lost; changes go to items of their own, as before.
     Unusable,
+    /// Not used: each secret is an item of its own (Windows).
+    Separate,
 }
 
 pub(crate) struct Secrets {
@@ -74,17 +81,22 @@ pub(crate) struct Secrets {
 
 impl Secrets {
     pub(crate) fn keychain() -> Self {
-        Self::with(Some(Box::new(Keychain)))
+        let state = if cfg!(windows) {
+            State::Separate
+        } else {
+            State::Unread
+        };
+        Self::with(Some(Box::new(Keychain)), state)
     }
 
     pub(crate) fn in_memory() -> Self {
-        Self::with(None)
+        Self::with(None, State::Unread)
     }
 
-    fn with(store: Option<Box<dyn Store>>) -> Self {
+    fn with(store: Option<Box<dyn Store>>, state: State) -> Self {
         Secrets {
             store,
-            state: State::Unread,
+            state,
             known: HashMap::new(),
             absent: HashSet::new(),
         }
@@ -311,7 +323,7 @@ mod tests {
     }
 
     fn secrets(store: &Shared) -> Secrets {
-        Secrets::with(Some(Box::new(store.clone())))
+        Secrets::with(Some(Box::new(store.clone())), State::Unread)
     }
 
     fn known() -> Vec<String> {
@@ -418,6 +430,34 @@ mod tests {
         // Set again after it was looked for in vain.
         s.set("u1", "back".into(), Vec::new);
         assert_eq!(s.get("u1", Vec::new).as_deref(), Some("back"));
+    }
+
+    /// Separate items (Windows): each secret is an item of its own, read when first
+    /// needed; the one item is never read or written.
+    #[test]
+    fn separate_items_one_per_account() {
+        let store = Items::with(&[
+            ("tangul", "u1", "one"),
+            ("tangul", "secrets", r#"{"u2":"two"}"#),
+        ]);
+        let mut s = Secrets::with(Some(Box::new(store.clone())), State::Separate);
+        assert_eq!(s.get("u1", known).as_deref(), Some("one"));
+        assert_eq!(s.get("u2", known), None);
+        assert_eq!(store.reads(), 3, "u1 once, u2 in both old places");
+        assert_eq!(s.get("u1", known).as_deref(), Some("one"));
+        assert_eq!(store.reads(), 0, "kept for the session");
+
+        s.set("u3", "three".into(), known);
+        s.set("u1", "new".into(), known);
+        assert_eq!(store.names(), ["tangul/secrets", "tangul/u1", "tangul/u3"]);
+        assert_eq!(store.all().len(), 1, "the one item untouched");
+        let mut next = Secrets::with(Some(Box::new(store.clone())), State::Separate);
+        assert_eq!(next.get("u1", known).as_deref(), Some("new"));
+        assert_eq!(next.get("u3", known).as_deref(), Some("three"));
+
+        next.forget("u1", known);
+        assert_eq!(next.get("u1", known), None);
+        assert_eq!(store.names(), ["tangul/secrets", "tangul/u3"]);
     }
 
     #[test]
