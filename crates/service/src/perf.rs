@@ -67,6 +67,6 @@ mod tests {
         );
         assert!(ask(3, "SELECT * FROM missing").await.is_err());
         assert!(ask(4, "CREATE TABLE t (x INT)").await.is_err());
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir); // on Windows the file may still be open
     }
 }
