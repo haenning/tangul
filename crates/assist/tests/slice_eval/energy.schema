@@ -1,0 +1,237 @@
+# An energy supplier's back office, the hard case: wide tables, the same words
+# ("contract", "status", "change") everywhere, backup and import copies, and a
+# Hibernate Envers audit copy of every table. Values that matter (document types,
+# message types) are plain varchar, as in most real schemas: no enum, no comment.
+
+enum customer_type: private, business
+enum energy_type: power, gas
+
+table customer ~850000
+  id bigint pk, customer_no varchar(20), customer_type customer_type enum:customer_type,
+  salutation varchar(20), title varchar(40), first_name varchar(80), last_name varchar(80),
+  company_name varchar(200), company_register_no varchar(40), tax_id varchar(40),
+  email varchar(200), email_verified boolean, phone varchar(40), mobile varchar(40),
+  birth_date date, language varchar(5), status varchar(20), status_changed_at timestamp,
+  credit_score integer, credit_checked_at timestamp, blocked boolean, block_reason varchar(200),
+  marketing_opt_in boolean, portal_user_id varchar(80), portal_last_login timestamp,
+  main_address_id bigint -> address.id, billing_address_id bigint -> address.id,
+  account_manager_id bigint -> employee.id, segment varchar(40), source varchar(40),
+  external_ref varchar(80), deceased boolean, note varchar(2000),
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80),
+  version integer
+
+table address ~1200000
+  id bigint pk, customer_id bigint -> customer.id, address_type varchar(20), street varchar(200),
+  house_no varchar(20), addition varchar(40), zip varchar(10), city varchar(100),
+  district varchar(100), country varchar(2), valid_from date, valid_to date, status varchar(20),
+  geo_lat numeric(9,6), geo_lon numeric(9,6), verified boolean,
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80),
+  version integer
+
+table contract ~1400000
+  id bigint pk, contract_no varchar(20), customer_id bigint -> customer.id,
+  tariff_id bigint -> tariff.id, delivery_point_id bigint -> delivery_point.id,
+  status varchar(20), status_changed_at timestamp, contract_type varchar(20),
+  energy_type energy_type enum:energy_type, start_date date, end_date date, signed_at timestamp,
+  signature_channel varchar(20), cancelled_at timestamp, cancellation_reason varchar(200),
+  cancellation_received_at timestamp, notice_period_days integer, min_term_months integer,
+  auto_renewal boolean, renewal_term_months integer, payment_method varchar(20),
+  bank_account_id bigint -> bank_account.id, billing_cycle varchar(20),
+  billing_address_id bigint -> address.id, advance_payment numeric(10,2),
+  advance_payment_changed_at timestamp, discount_percent numeric(5,2),
+  bonus_amount numeric(10,2), bonus_paid_at timestamp, bonus_status varchar(20),
+  sales_channel varchar(40), partner_id bigint -> sales_partner.id,
+  campaign_id bigint -> campaign.id, offer_id varchar(40), previous_supplier varchar(100),
+  previous_customer_no varchar(40), switch_date date, switch_status varchar(20),
+  confirmation_sent_at timestamp, confirmation_status varchar(20),
+  welcome_letter_sent_at timestamp, change_reason varchar(200), change_requested_at timestamp,
+  change_status varchar(20), change_effective_date date, price_guarantee_until date,
+  eco_share_percent integer, annual_consumption_kwh integer, consumption_estimated boolean,
+  heat_pump boolean, night_storage boolean, ev_charging boolean, smart_meter boolean,
+  move_in_date date, move_out_date date, terminated_by varchar(20), dunning_blocked boolean,
+  invoice_channel varchar(20), portal_enabled boolean, external_ref varchar(80),
+  legacy_id varchar(40), migrated_at timestamp, note varchar(2000),
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80),
+  version integer
+
+table contract_change ~600000
+  id bigint pk, contract_id bigint -> contract.id, change_type varchar(40), status varchar(20),
+  requested_at timestamp, requested_by varchar(80), effective_date date, old_value varchar(400),
+  new_value varchar(400), reason varchar(200), approved_by varchar(80), approved_at timestamp,
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80)
+
+table contract_status_history ~4100000
+  id bigint pk, contract_id bigint -> contract.id, old_status varchar(20), new_status varchar(20),
+  changed_at timestamp, changed_by varchar(80), reason varchar(200)
+
+table document ~9000000
+  id bigint pk, customer_id bigint -> customer.id, contract_id bigint -> contract.id,
+  invoice_id bigint -> invoice.id, document_type varchar(40), status varchar(20),
+  channel varchar(20), template varchar(80), file_name varchar(200), mime_type varchar(80),
+  size_bytes integer, created_at timestamp, sent_at timestamp, printed_at timestamp,
+  created_by varchar(80), changed_at timestamp, changed_by varchar(80)
+
+table tariff ~900
+  id bigint pk, tariff_code varchar(20), name varchar(100), energy_type energy_type enum:energy_type,
+  base_price_month numeric(10,4), working_price_kwh numeric(10,4), valid_from date, valid_to date,
+  status varchar(20), min_term_months integer, price_guarantee_months integer, eco boolean,
+  customer_type customer_type enum:customer_type, bonus_amount numeric(10,2),
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80),
+  version integer
+
+table tariff_price ~45000
+  id bigint pk, tariff_id bigint -> tariff.id, grid_zone_id bigint -> grid_zone.id,
+  valid_from date, valid_to date, base_price_month numeric(10,4), working_price_kwh numeric(10,4),
+  grid_fee numeric(10,4), levies numeric(10,4), status varchar(20),
+  changed_at timestamp, changed_by varchar(80)
+
+table price_change ~2000
+  id bigint pk, tariff_id bigint -> tariff.id, announced_at date, effective_date date,
+  old_working_price numeric(10,4), new_working_price numeric(10,4), old_base_price numeric(10,4),
+  new_base_price numeric(10,4), reason varchar(200), status varchar(20), letters_sent_at timestamp,
+  changed_at timestamp, changed_by varchar(80)
+
+table grid_zone ~3000
+  id bigint pk, name varchar(100), grid_operator_id bigint -> grid_operator.id,
+  zip_from varchar(10), zip_to varchar(10), status varchar(20)
+
+table grid_operator ~900
+  id bigint pk, name varchar(200), market_partner_id varchar(20), email varchar(200),
+  status varchar(20), changed_at timestamp, changed_by varchar(80)
+
+table delivery_point ~1300000
+  id bigint pk, market_location_id varchar(20), meter_id bigint -> meter.id,
+  address_id bigint -> address.id, grid_operator_id bigint -> grid_operator.id,
+  energy_type energy_type enum:energy_type, status varchar(20), annual_consumption_kwh integer,
+  load_profile varchar(10), voltage_level varchar(10), changed_at timestamp, changed_by varchar(80)
+
+table meter ~1300000
+  id bigint pk, meter_no varchar(40), meter_type varchar(20), manufacturer varchar(80),
+  installed_at date, removed_at date, status varchar(20), calibrated_until date,
+  smart boolean, changed_at timestamp, changed_by varchar(80)
+
+table meter_reading ~31000000
+  id bigint pk, meter_id bigint -> meter.id, read_at date, value_kwh numeric(14,3),
+  reading_type varchar(20), source varchar(20), status varchar(20), plausible boolean,
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80)
+
+table consumption_forecast ~1300000
+  id bigint pk, delivery_point_id bigint -> delivery_point.id, year integer, kwh integer,
+  method varchar(20), changed_at timestamp
+
+table invoice ~16000000
+  id bigint pk, invoice_no varchar(20), contract_id bigint -> contract.id,
+  customer_id bigint -> customer.id, period_from date, period_to date, issued_at date,
+  due_date date, net_amount numeric(12,2), tax_amount numeric(12,2), gross_amount numeric(12,2),
+  status varchar(20), invoice_type varchar(20), cancelled_invoice_id bigint -> invoice.id,
+  created_at timestamp, created_by varchar(80), changed_at timestamp, changed_by varchar(80)
+
+table invoice_line ~90000000
+  id bigint pk, invoice_id bigint -> invoice.id, line_type varchar(20), description varchar(200),
+  quantity numeric(14,3), unit varchar(10), unit_price numeric(10,4), amount numeric(12,2),
+  tax_rate numeric(5,2)
+
+table payment ~20000000
+  id bigint pk, customer_id bigint -> customer.id, invoice_id bigint -> invoice.id,
+  bank_account_id bigint -> bank_account.id, amount numeric(12,2), paid_at date,
+  method varchar(20), status varchar(20), reference varchar(140),
+  created_at timestamp, changed_at timestamp, changed_by varchar(80)
+
+table bank_account ~900000
+  id bigint pk, customer_id bigint -> customer.id, iban varchar(34), bic varchar(11),
+  holder varchar(200), sepa_mandate_id bigint -> sepa_mandate.id, status varchar(20),
+  valid_from date, changed_at timestamp, changed_by varchar(80)
+
+table sepa_mandate ~800000
+  id bigint pk, customer_id bigint -> customer.id, reference varchar(35), signed_at date,
+  status varchar(20), revoked_at date, changed_at timestamp, changed_by varchar(80)
+
+table advance_payment_plan ~1400000
+  id bigint pk, contract_id bigint -> contract.id, amount numeric(10,2), payment_interval varchar(20),
+  valid_from date, status varchar(20), changed_at timestamp, changed_by varchar(80)
+
+table dunning ~700000
+  id bigint pk, invoice_id bigint -> invoice.id, customer_id bigint -> customer.id,
+  dunning_level integer, issued_at date, fee numeric(8,2), status varchar(20),
+  changed_at timestamp, changed_by varchar(80)
+
+table complaint ~120000
+  id bigint pk, customer_id bigint -> customer.id, contract_id bigint -> contract.id,
+  category varchar(40), status varchar(20), opened_at timestamp, closed_at timestamp,
+  channel varchar(20), assigned_to bigint -> employee.id, description varchar(4000),
+  changed_at timestamp, changed_by varchar(80)
+
+table employee ~400
+  id bigint pk, username varchar(80), first_name varchar(80), last_name varchar(80),
+  email varchar(200), team_id bigint -> team.id, status varchar(20),
+  changed_at timestamp, changed_by varchar(80)
+
+table team ~30
+  id bigint pk, name varchar(100), department varchar(100)
+
+table user_role ~900
+  employee_id bigint pk -> employee.id, role varchar(40) pk
+
+table sales_partner ~250
+  id bigint pk, name varchar(200), commission_percent numeric(5,2), status varchar(20),
+  changed_at timestamp, changed_by varchar(80)
+
+table commission ~500000
+  id bigint pk, partner_id bigint -> sales_partner.id, contract_id bigint -> contract.id,
+  amount numeric(10,2), status varchar(20), paid_at date, changed_at timestamp
+
+table campaign ~300
+  id bigint pk, name varchar(200), channel varchar(20), start_date date, end_date date,
+  budget numeric(12,2), status varchar(20), changed_at timestamp, changed_by varchar(80)
+
+table switch_process ~1500000
+  id bigint pk, contract_id bigint -> contract.id, delivery_point_id bigint -> delivery_point.id,
+  direction varchar(10), previous_supplier varchar(100), status varchar(20),
+  requested_at timestamp, confirmed_at timestamp, rejected_reason varchar(200),
+  market_message_id bigint -> market_message.id, changed_at timestamp, changed_by varchar(80)
+
+table market_message ~25000000
+  id bigint pk, message_type varchar(10), direction varchar(10), sent_at timestamp,
+  received_at timestamp, status varchar(20), partner_market_id varchar(20),
+  payload_ref varchar(200), contract_id bigint -> contract.id
+
+table cancellation ~300000
+  id bigint pk, contract_id bigint -> contract.id, received_at timestamp, effective_date date,
+  reason varchar(200), channel varchar(20), status varchar(20),
+  retention_offer_id bigint -> retention_offer.id, changed_at timestamp, changed_by varchar(80)
+
+table retention_offer ~90000
+  id bigint pk, contract_id bigint -> contract.id, offered_at timestamp, bonus_amount numeric(10,2),
+  status varchar(20), accepted_at timestamp, changed_at timestamp, changed_by varchar(80)
+
+table customer_note ~2500000
+  id bigint pk, customer_id bigint -> customer.id, employee_id bigint -> employee.id,
+  created_at timestamp, category varchar(40), text varchar(4000)
+
+table consent ~1700000
+  id bigint pk, customer_id bigint -> customer.id, consent_type varchar(40), given_at timestamp,
+  revoked_at timestamp, channel varchar(20), status varchar(20)
+
+table email_log ~12000000
+  id bigint pk, customer_id bigint -> customer.id, document_id bigint -> document.id,
+  template varchar(80), sent_at timestamp, status varchar(20), opened_at timestamp
+
+table job_run ~400000
+  id bigint pk, job_name varchar(80), started_at timestamp, finished_at timestamp,
+  status varchar(20), error varchar(4000)
+
+table config ~200
+  key varchar(100) pk, value varchar(2000), changed_at timestamp, changed_by varchar(80)
+
+# Copies people keep around.
+copy contract as contract_bak_2023
+copy contract as import_contract + import_batch_id bigint, import_status varchar(20)
+copy customer as import_customer + import_batch_id bigint, import_status varchar(20)
+
+table v_contract_overview view
+  contract_id bigint, contract_no varchar(20), customer_no varchar(20), last_name varchar(80),
+  company_name varchar(200), tariff_name varchar(100), status varchar(20), start_date date,
+  end_date date
+
+# Hibernate Envers: <table>_aud with rev and revtype for every table above, and revinfo.
+audit _aud

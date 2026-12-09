@@ -5,14 +5,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tangul_assist::digest::digest;
-use tangul_assist::slice::slice;
+use tangul_assist::slice::{MAX_TABLES, render, slice};
 
 use crate::ctx::Ctx;
 use crate::tool::{Tool, ToolError, ToolOutput, input, schema_of};
 
 pub(crate) struct SchemaSlice;
-
-const MAX_TABLES: usize = 8;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -57,32 +55,29 @@ impl Tool for SchemaSlice {
         } = input(value)?;
         let conn = ctx.conn(connection.as_deref())?;
         let max = max_tables.unwrap_or(MAX_TABLES).clamp(1, 30);
-        let tables: Vec<Table> = slice(
+        let found = slice(
             &conn.schema,
             &conn.usage,
             &conn.known_values,
             &question,
             max,
-        )
-        .into_iter()
-        .map(|t| Table {
-            name: conn.schema.sql_name(t.table),
-            digest: digest(&conn.schema, t.table),
-            why: t.why,
-        })
-        .collect();
-        let text = if tables.is_empty() {
+        );
+        let text = if found.is_empty() {
             format!(
                 "No table matches \"{question}\"; try other words with search_schema, or \
                  list the tables with a query."
             )
         } else {
-            tables
-                .iter()
-                .map(|t| format!("{}\n  why: {}", t.digest, t.why.join("; ")))
-                .collect::<Vec<_>>()
-                .join("\n\n")
+            render(&conn.schema, &found)
         };
+        let tables: Vec<Table> = found
+            .into_iter()
+            .map(|t| Table {
+                name: conn.schema.sql_name(t.table),
+                digest: digest(&conn.schema, t.table),
+                why: t.why,
+            })
+            .collect();
         Ok(ToolOutput::new(&tables, text))
     }
 }

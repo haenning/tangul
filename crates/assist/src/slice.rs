@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::digest::digest;
 use crate::join_graph::JoinGraph;
 use crate::schema::SchemaIndex;
 use crate::usage::{Usage, UsageKind, table_key};
@@ -170,6 +171,9 @@ pub fn matches(schema: &SchemaIndex, query: &str, known: &KnownValues) -> Vec<Ma
     out
 }
 
+/// Matching tables in a slice unless the caller asks for another number.
+pub const MAX_TABLES: usize = 8;
+
 /// A table of a slice and why it is in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliceTable {
@@ -240,6 +244,15 @@ pub fn slice(
             }),
     );
     out
+}
+
+/// The slice as the AI reads it: each table's digest and why it is in it.
+pub fn render(schema: &SchemaIndex, tables: &[SliceTable]) -> String {
+    tables
+        .iter()
+        .map(|t| format!("{}\n  why: {}", digest(schema, t.table), t.why.join("; ")))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 #[cfg(test)]
