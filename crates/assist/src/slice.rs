@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::digest::{digest, digest_some};
-use crate::join_graph::JoinGraph;
+use crate::join_graph::{JoinGraph, JoinStep};
 use crate::relatives::close_relatives;
 use crate::schema::SchemaIndex;
 use crate::usage::{Usage, UsageKind, table_key};
@@ -205,6 +205,10 @@ pub fn matches(schema: &SchemaIndex, query: &str, known: &KnownValues) -> Vec<Ma
 /// Matching tables in a slice unless the caller asks for another number.
 pub const MAX_TABLES: usize = 8;
 
+/// Join steps at most between two matching tables for the tables between them to
+/// be in the slice.
+const MAX_PATH: usize = 3;
+
 /// Tables with more columns show only their keys and the columns that matched.
 const ALL_COLUMNS_UP_TO: usize = 15;
 
@@ -224,6 +228,8 @@ pub struct SliceTable {
     pub why: Vec<String>,
     /// The columns that matched (indexes into the table's columns).
     pub columns: Vec<usize>,
+    /// For a table that is only here to join others: how it joins them.
+    pub joins: Vec<JoinStep>,
     /// Its close relatives (audit copies, backups, …) folded into it, each with the
     /// columns it adds.
     pub relatives: Vec<(usize, Vec<String>)>,
@@ -295,41 +301,78 @@ pub fn slice(
             table,
             why: s.why,
             columns: s.columns,
+            joins: Vec::new(),
             relatives: Vec::new(),
         })
         .collect();
     let graph = JoinGraph::new(schema, usage);
     let chosen: Vec<usize> = out.iter().map(|t| t.table).collect();
-    let mut extra: Vec<(usize, usize)> = Vec::new();
-    for &t in &chosen {
-        for step in graph.neighbours(t) {
-            if !chosen.contains(&step.to)
-                && !relatives.contains_key(&step.to)
-                && !extra.iter().any(|(n, _)| *n == step.to)
+    let skip = |t: usize| chosen.contains(&t) || relatives.contains_key(&t);
+    // First the tables on short paths between matching ones (needed to join them),
+    // then direct neighbours; each with the joins that bring it in.
+    let mut between: Vec<(usize, String, Vec<JoinStep>)> = Vec::new();
+    for (i, &a) in chosen.iter().enumerate() {
+        for &b in &chosen[i + 1..] {
+            let Some(path) = graph.path(a, b).filter(|p| p.len() <= MAX_PATH) else {
+                continue;
+            };
+            if path[..path.len() - 1]
+                .iter()
+                .any(|s| relatives.contains_key(&s.to))
             {
-                extra.push((step.to, t));
+                continue;
+            }
+            for step in &path {
+                for end in [step.from, step.to].into_iter().filter(|&e| !skip(e)) {
+                    let why = format!("between {} and {}", schema.sql_name(a), schema.sql_name(b));
+                    match between.iter_mut().find(|(t, ..)| *t == end) {
+                        Some((_, _, steps)) if !steps.contains(step) => steps.push(step.clone()),
+                        Some(_) => {}
+                        None => between.push((end, why, vec![step.clone()])),
+                    }
+                }
             }
         }
     }
-    extra.sort_by(|a, b| used(b.0).total_cmp(&used(a.0)).then_with(|| a.0.cmp(&b.0)));
+    let mut direct: Vec<JoinStep> = Vec::new();
+    for &t in &chosen {
+        for step in graph.neighbours(t) {
+            if !skip(step.to)
+                && !between.iter().any(|(n, ..)| *n == step.to)
+                && !direct.iter().any(|d| d.to == step.to)
+            {
+                direct.push(step);
+            }
+        }
+    }
+    direct.sort_by(|a, b| {
+        used(b.to)
+            .total_cmp(&used(a.to))
+            .then_with(|| a.to.cmp(&b.to))
+    });
+    let neighbour = |table: usize, why: String, joins: Vec<JoinStep>| SliceTable {
+        table,
+        why: vec![why],
+        columns: Vec::new(),
+        joins,
+        relatives: Vec::new(),
+    };
     out.extend(
-        extra
+        between
             .into_iter()
-            .take(max.div_ceil(2))
-            .map(|(table, of)| SliceTable {
-                table,
-                why: vec![format!("joins {}", schema.sql_name(of))],
-                columns: Vec::new(),
-                relatives: Vec::new(),
-            }),
+            .map(|(table, why, joins)| neighbour(table, why, joins)),
     );
+    out.extend(direct.into_iter().take(max.div_ceil(2)).map(|step| {
+        let why = format!("joins {}", schema.sql_name(step.from));
+        neighbour(step.to, why, vec![step])
+    }));
     let shown: Vec<usize> = out.iter().map(|t| t.table).collect();
     let mut folded: Vec<(&usize, &crate::relatives::Relative)> = relatives
         .iter()
         .filter(|(r, _)| !shown.contains(r))
         .collect();
     folded.sort_by_key(|(r, _)| **r);
-    for t in &mut out {
+    for t in out.iter_mut().filter(|t| t.joins.is_empty()) {
         t.relatives = folded
             .iter()
             .filter(|(_, r)| r.of == t.table)
@@ -339,12 +382,32 @@ pub fn slice(
     out
 }
 
+/// `a.x = b.y`, with `AND` for several columns.
+pub fn join_condition(schema: &SchemaIndex, step: &JoinStep) -> String {
+    let (from, to) = (schema.sql_name(step.from), schema.sql_name(step.to));
+    step.from_cols
+        .iter()
+        .zip(&step.to_cols)
+        .map(|(a, b)| format!("{from}.{} = {to}.{}", schema.quote(a), schema.quote(b)))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
 /// The slice as the AI reads it: each table's digest (of a wide table only its keys
-/// and the columns that matched) and why it is in it.
+/// and the columns that matched) and why it is in it; a table only there to join
+/// others as one line with its joins.
 pub fn render(schema: &SchemaIndex, tables: &[SliceTable]) -> String {
     tables
         .iter()
         .map(|t| {
+            if !t.joins.is_empty() {
+                let on: Vec<String> = t.joins.iter().map(|s| join_condition(schema, s)).collect();
+                return format!(
+                    "{} (joins only): {}",
+                    schema.sql_name(t.table),
+                    on.join("; ")
+                );
+            }
             let digest = if schema.columns(t.table).len() > ALL_COLUMNS_UP_TO {
                 digest_some(schema, t.table, &t.columns)
             } else {
@@ -659,5 +722,47 @@ mod tests {
             render(&s, &got),
             "app.wide\n  total text, +15 more (describe_table)\n  why: name; total: name"
         );
+    }
+
+    #[test]
+    fn tables_between_matches_and_neighbours_come_as_joins() {
+        let mut s = plain(&[
+            ("orders", &["id", "r"]),
+            ("route", &["id", "d"]),
+            ("depot", &["id"]),
+            ("refund", &["id", "o"]),
+        ]);
+        let mut info = s.info().clone();
+        for (table, column, to) in [
+            ("orders", "r", "route"),
+            ("route", "d", "depot"),
+            ("refund", "o", "orders"),
+        ] {
+            info.foreign_keys.push(ForeignKey {
+                name: format!("{table}_fk"),
+                schema: "app".into(),
+                table: table.into(),
+                columns: vec![column.into()],
+                ref_schema: "app".into(),
+                ref_table: to.into(),
+                ref_columns: vec!["id".into()],
+            });
+        }
+        s = SchemaIndex::new(info, dialect_for(DriverKind::Postgres), None);
+        let got = slice(
+            &s,
+            &Usage::default(),
+            &KnownValues::new(),
+            "orders depot",
+            8,
+        );
+        assert_eq!(names(&s, &got), ["orders", "depot", "route", "refund"]);
+        assert_eq!(got[2].why, ["between app.orders and app.depot"]);
+        assert_eq!(got[3].why, ["joins app.orders"]);
+        let text = render(&s, &got);
+        assert!(text.contains(
+            "app.route (joins only): app.orders.r = app.route.id; app.route.d = app.depot.id"
+        ));
+        assert!(text.ends_with("app.refund (joins only): app.orders.id = app.refund.o"));
     }
 }

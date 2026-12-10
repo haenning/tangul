@@ -1,42 +1,42 @@
 # schema_slice baseline (tests/slice_eval.rs; tokens: characters / 4)
-total: found 59/61 tables, 22288 tokens, 297 tables shown
+total: found 59/61 tables, 17301 tokens, 310 tables shown
 
-chinook: found 21/22 tables, 3142 tokens, 61 tables shown
-  1/1    302 tok   4 tables  revenue per country
-  3/4    120 tok   3 tables  best selling artists  (missing: InvoiceLine)
-  2/2    322 tok   8 tables  tracks per genre
-  2/2    301 tok   4 tables  which customers does each employee support
-  1/1    246 tok   7 tables  longest tracks
-  2/2    316 tok   8 tables  playlists with the most tracks
-  2/2    247 tok   7 tables  albums of an artist
-  3/3    371 tok   5 tables  invoice lines of a customer
-  2/2    225 tok   6 tables  media type of the songs
-  1/1    179 tok   2 tables  who reports to whom
-  1/1    306 tok   4 tables  customers by city
-  1/1    207 tok   3 tables  total sales per year
+chinook: found 21/22 tables, 2405 tokens, 61 tables shown
+  1/1    272 tok   4 tables  revenue per country
+  3/4     64 tok   3 tables  best selling artists  (missing: InvoiceLine)
+  2/2    245 tok   8 tables  tracks per genre
+  2/2    272 tok   4 tables  which customers does each employee support
+  1/1    220 tok   7 tables  longest tracks
+  2/2    238 tok   8 tables  playlists with the most tracks
+  2/2    194 tok   7 tables  albums of an artist
+  3/3    240 tok   5 tables  invoice lines of a customer
+  2/2    160 tok   6 tables  media type of the songs
+  1/1    113 tok   2 tables  who reports to whom
+  1/1    276 tok   4 tables  customers by city
+  1/1    111 tok   3 tables  total sales per year
 
-energy: found 38/39 tables, 19146 tokens, 236 tables shown
-  2/2    929 tok  12 tables  contracts per tariff
-  2/2    931 tok  12 tables  customers with open invoices
-  1/1    940 tok  11 tables  cancellations per reason
-  3/3    876 tok  10 tables  meter readings of a delivery point
-  1/1    947 tok  12 tables  contract confirmations sent last week
-  1/1    702 tok   8 tables  estimated meter readings
-  2/2    959 tok  12 tables  price changes of a tariff
-  1/2    977 tok  12 tables  who changed the tariff  (missing: revinfo)
-  2/2    696 tok   9 tables  commission per sales partner
-  2/2    934 tok  12 tables  customers without sepa mandate
-  2/2    980 tok  12 tables  dunning level of customers
-  1/1    534 tok   6 tables  rejected supplier switches
-  2/2    587 tok   9 tables  complaints per employee
-  2/2   1026 tok  12 tables  gross revenue per energy type
-  2/2    835 tok  10 tables  annual consumption per grid operator
-  1/1    576 tok   7 tables  accepted retention offers
+energy: found 38/39 tables, 14896 tokens, 249 tables shown
+  2/2    688 tok  12 tables  contracts per tariff
+  2/2    807 tok  12 tables  customers with open invoices
+  1/1    797 tok  12 tables  cancellations per reason
+  3/3    690 tok  10 tables  meter readings of a delivery point
+  1/1    822 tok  14 tables  contract confirmations sent last week
+  1/1    519 tok   8 tables  estimated meter readings
+  2/2    845 tok  13 tables  price changes of a tariff
+  1/2    746 tok  12 tables  who changed the tariff  (missing: revinfo)
+  2/2    545 tok  10 tables  commission per sales partner
+  2/2    683 tok  12 tables  customers without sepa mandate
+  2/2    730 tok  12 tables  dunning level of customers
+  1/1    350 tok   6 tables  rejected supplier switches
+  2/2    358 tok   9 tables  complaints per employee
+  2/2    759 tok  12 tables  gross revenue per energy type
+  2/2    689 tok  11 tables  annual consumption per grid operator
+  1/1    392 tok   7 tables  accepted retention offers
   1/1     51 tok   1 tables  failed jobs
-  2/2    908 tok  12 tables  contracts sold by campaign
-  2/2    663 tok   8 tables  payments by iban
-  1/1   1007 tok  12 tables  contract status changes
-  2/2    960 tok  12 tables  advance payment per contract
-  1/1    709 tok   9 tables  opened emails
-  1/1    457 tok   4 tables  UTILMD messages
-  1/1    962 tok  12 tables  business customers
+  2/2    725 tok  13 tables  contracts sold by campaign
+  2/2    502 tok   9 tables  payments by iban
+  1/1    869 tok  13 tables  contract status changes
+  2/2    822 tok  13 tables  advance payment per contract
+  1/1    566 tok  12 tables  opened emails
+  1/1    230 tok   4 tables  UTILMD messages
+  1/1    711 tok  12 tables  business customers
