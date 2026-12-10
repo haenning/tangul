@@ -155,6 +155,20 @@ pub trait Dialect: Sync {
         None
     }
 
+    /// One read answering with the most common values the server's statistics keep
+    /// for columns with few distinct values, as rows of schema, table, column and
+    /// the values in one cell ([`Dialect::common_values`] splits it). Statistics,
+    /// so nothing is scanned; the server shows only columns the user may read.
+    /// `None`: the database keeps none.
+    fn common_values_sql(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The values in a cell of [`Dialect::common_values_sql`]'s answer.
+    fn common_values(&self, _cell: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     /// One read answering with one row of what the performance boards depend on, in
     /// the columns [`crate::perf::Facts::read`] reads. `None`: no such boards.
     fn perf_facts_sql(&self) -> Option<&'static str> {

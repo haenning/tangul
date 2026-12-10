@@ -33,8 +33,9 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   `boards` (the one API that changes boards, for the UI and the AI tools, and when a
   board refreshes; every change a new revision), `values` (the editor's quick look at a column's values)
   and `knowledge`: the one pool of what is known about the databases (schema per
-  user, usage and most run queries per database, value profiles and the editor's
-  quick looks per user). The editor, schema tree, results and the assistant all
+  user, usage and most run queries per database, value profiles, the server's common
+  values (`ai::tools::common_values`, in memory only) and the editor's quick looks per
+  user). The editor, schema tree, results and the assistant all
   read it; don't keep copies elsewhere
 - `crates/llm`: model providers, no UI, nothing about databases or tangul's tools: one
   `Provider` (a streamed answer with tool calls, the models on offer) with an adapter

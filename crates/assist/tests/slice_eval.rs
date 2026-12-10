@@ -11,6 +11,8 @@
 //! - `enum <name>: a, b, c`
 //! - `copy <table> as <name> [+ column, …]`: the columns again, without keys
 //! - `audit <suffix>`: an Envers copy of every table so far (`rev`, `revtype`) and `revinfo`
+//! - `values <table>.<column>: a, b`: values the server's statistics hold (Postgres:
+//!   `pg_stats`), as if the database allowed reading values
 //!
 //! Questions (`slice_eval/*.questions`): `question => table, table`.
 //!
@@ -203,6 +205,8 @@ fn parse_schema(text: &str) -> SchemaInfo {
                     column(&t[2], &spec, &mut info);
                 }
             }
+            // Read by `parse_values`.
+            "values" => {}
             "audit" => {
                 let suffix = rest.trim();
                 let originals: Vec<TableInfo> = info
@@ -251,6 +255,23 @@ fn parse_questions(text: &str) -> Vec<(String, Vec<String>)> {
             (q.trim().to_string(), split_outside_quotes(tables, ','))
         })
         .collect()
+}
+
+/// `values table.column: a, b`: what the server's statistics hold.
+fn parse_values(text: &str) -> KnownValues {
+    let mut known = KnownValues::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("values ") else {
+            continue;
+        };
+        let (column, values) = rest.split_once(':').expect("values table.column: a, b");
+        let (table, column) = column.trim().split_once('.').expect("table.column");
+        known.insert(
+            (SCHEMA.into(), table.into(), column.into()),
+            split_outside_quotes(values, ','),
+        );
+    }
+    known
 }
 
 /// Usage relative to a fixed now, so the numbers stay the same.
@@ -302,7 +323,7 @@ fn evaluate(name: &str) -> Vec<Row> {
     let usage = std::fs::read_to_string(dir().join(format!("{name}.usage")))
         .map(|text| parse_usage(&text, &names))
         .unwrap_or_default();
-    let known = KnownValues::new();
+    let known = parse_values(&read("schema"));
     parse_questions(&read("questions"))
         .into_iter()
         .map(|(question, needed)| {

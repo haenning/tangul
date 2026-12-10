@@ -106,6 +106,18 @@ fn name_score(name: &str, term: &str) -> u32 {
     }
 }
 
+/// How well `term` fits a value: all of it, or a word of it (`contractConfirmation`:
+/// `contract`, `confirmation`).
+fn value_score(value: &str, term: &str) -> u32 {
+    if value.to_lowercase() == term {
+        8
+    } else if name_words(value).iter().any(|w| same_word(w, term)) {
+        5
+    } else {
+        0
+    }
+}
+
 /// A word of the comment: 3 for the exact word, 2 for its singular.
 fn comment_score(comment: Option<&str>, term: &str) -> u32 {
     let singular = singular(term);
@@ -163,8 +175,14 @@ pub fn matches(schema: &SchemaIndex, query: &str, known: &KnownValues) -> Vec<Ma
             let (mut score, mut why) = (0, Vec::new());
             for t in &terms {
                 let value = values
-                    .and_then(|vs| vs.iter().find(|v| v.to_lowercase() == *t))
-                    .map_or((0, String::new()), |v| (8, format!("value '{v}'")));
+                    .into_iter()
+                    .flatten()
+                    .map(|v| (value_score(v, t), v))
+                    .max_by_key(|(score, _)| *score)
+                    .filter(|(score, _)| *score > 0)
+                    .map_or((0, String::new()), |(score, v)| {
+                        (score, format!("value '{v}'"))
+                    });
                 let comment = format!(
                     "comment: \"{}\"",
                     column.comment.as_deref().unwrap_or_default()
@@ -907,5 +925,22 @@ mod tests {
         );
         assert_eq!(names(&s, &got), ["customer", "bank_account"]);
         assert_eq!(got[1].relatives.len(), 1);
+    }
+
+    #[test]
+    fn values_fit_whole_or_by_a_word() {
+        assert_eq!(value_score("paid", "paid"), 8);
+        assert_eq!(value_score("contractConfirmation", "confirmations"), 5);
+        assert_eq!(value_score("UTILMD", "utilmd"), 8);
+        assert_eq!(value_score("estimated", "estimate"), 0);
+        let s = plain(&[("document", &["document_type"]), ("other", &["x"])]);
+        let mut known = KnownValues::new();
+        known.insert(
+            ("app".into(), "document".into(), "document_type".into()),
+            vec!["invoice".into(), "contractConfirmation".into()],
+        );
+        let got = slice(&s, &Usage::default(), &known, "contract confirmations", 8);
+        assert_eq!(names(&s, &got), ["document"]);
+        assert_eq!(got[0].why, ["document_type: value 'contractConfirmation'"]);
     }
 }

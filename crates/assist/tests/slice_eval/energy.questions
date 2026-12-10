@@ -23,3 +23,6 @@ advance payment per contract => advance_payment_plan, contract
 opened emails => email_log
 UTILMD messages => market_message
 business customers => customer
+how many welcome letters => document
+technician visits => meter_reading
+APERAK per day => market_message

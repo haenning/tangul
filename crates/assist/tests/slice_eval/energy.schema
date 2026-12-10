@@ -235,3 +235,15 @@ table v_contract_overview view
 
 # Hibernate Envers: <table>_aud with rev and revtype for every table above, and revinfo.
 audit _aud
+
+# What pg_stats holds for columns of few values (where values may be read).
+values document.document_type: invoice, contractConfirmation, reminder, welcomeLetter, priceChangeLetter, cancellationConfirmation
+values market_message.message_type: UTILMD, MSCONS, INVOIC, APERAK, REMADV
+values meter_reading.reading_type: actual, estimated, customer
+values meter_reading.source: portal, technician, gridOperator, smartMeter
+values payment.method: sepa, transfer, card, cash
+values contract.status: active, pending, cancelled, terminated
+values invoice.status: open, paid, overdue, cancelled
+values switch_process.status: requested, confirmed, rejected
+values complaint.category: billing, meter, contract, service
+values job_run.status: running, failed, ok

@@ -63,6 +63,7 @@ impl Tool for SchemaSlice {
             connection,
             max_tables,
         } = input(value)?;
+        super::common_values::ensure(ctx, connection.as_deref()).await;
         let conn = ctx.conn(connection.as_deref())?;
         let max = max_tables.unwrap_or(MAX_TABLES).clamp(1, 30);
         let found = slice(
