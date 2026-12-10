@@ -54,21 +54,51 @@ fn singular(term: &str) -> Option<&str> {
     term.strip_suffix('s').filter(|s| s.len() > 2)
 }
 
-/// How well `term` fits a name: exact, prefix, a word of it, part of it.
+/// The same word, either of them perhaps in its plural.
+fn same_word(a: &str, b: &str) -> bool {
+    a == b || singular(a) == Some(b) || singular(b) == Some(a)
+}
+
+/// The words of a name, lower case: split at anything not alphanumeric and where
+/// camelCase starts a new word (`InvoiceLine`: `invoice`, `line`).
+fn name_words(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() {
+            prev_lower = false;
+            out.push(String::new());
+            continue;
+        }
+        if c.is_uppercase() && prev_lower {
+            out.push(String::new());
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        match out.last_mut() {
+            Some(w) => w.extend(c.to_lowercase()),
+            None => out.push(c.to_lowercase().collect()),
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out
+}
+
+/// How well `term` fits a name: exact, its first word, another word of it, its
+/// start, part of it.
 fn name_score(name: &str, term: &str) -> u32 {
-    let name = name.to_lowercase();
+    let fits = |w: &str| same_word(w, term);
     let singular = singular(term);
-    let is = |t: &str| name == t;
-    if is(term) || singular.is_some_and(is) {
+    let lower = name.to_lowercase();
+    let words = name_words(name);
+    if fits(&lower) || words.concat() == term {
         10
-    } else if name.starts_with(term) || singular.is_some_and(|s| name.starts_with(s)) {
+    } else if words.first().is_some_and(|w| fits(w)) {
         6
-    } else if words(&name)
-        .iter()
-        .any(|w| w == term || Some(w.as_str()) == singular)
-    {
+    } else if words.iter().any(|w| fits(w)) {
         5
-    } else if name.contains(term) {
+    } else if lower.starts_with(term) || singular.is_some_and(|s| lower.starts_with(s)) {
+        4
+    } else if lower.contains(term) {
         3
     } else {
         0
@@ -192,29 +222,43 @@ pub fn slice(
     question: &str,
     max: usize,
 ) -> Vec<SliceTable> {
-    let terms = terms(question);
-    let found = matches(schema, &terms.join(" "), known);
-    // Per table: its score (own + best columns) and the reasons.
-    let mut tables: Vec<(usize, u32, Vec<String>)> = Vec::new();
-    for m in &found {
-        let why = match m.column {
-            Some(c) => format!("{}: {}", schema.columns(m.table)[c].name, m.why),
-            None => m.why.clone(),
-        };
-        match tables.iter_mut().find(|t| t.0 == m.table) {
-            Some(t) => {
-                t.1 += m.score;
-                t.2.push(why);
+    // Per word, each table counts its best hit (its name or one column), weighed by
+    // how rare the word is: a word most tables have says little about where data is.
+    let tables_count = schema.tables().len().max(1) as f64;
+    let mut scored: HashMap<usize, (f64, Vec<String>)> = HashMap::new();
+    for term in terms(question) {
+        let mut best: HashMap<usize, (u32, String)> = HashMap::new();
+        for m in matches(schema, &term, known) {
+            best.entry(m.table).or_insert_with(|| {
+                let why = match m.column {
+                    Some(c) => format!("{}: {}", schema.columns(m.table)[c].name, m.why),
+                    None => m.why.clone(),
+                };
+                (m.score, why)
+            });
+        }
+        if best.is_empty() {
+            continue;
+        }
+        let rarity = (1.0 + tables_count / best.len() as f64).ln();
+        for (table, (score, why)) in best {
+            let entry = scored.entry(table).or_default();
+            entry.0 += f64::from(score) * rarity;
+            if !entry.1.contains(&why) {
+                entry.1.push(why);
             }
-            None => tables.push((m.table, m.score, vec![why])),
         }
     }
+    let mut tables: Vec<(usize, f64, Vec<String>)> = scored
+        .into_iter()
+        .map(|(table, (score, why))| (table, score, why))
+        .collect();
     let used = |ix: usize| {
         let t = schema.table(ix);
         usage.score(UsageKind::Table, &table_key(&t.schema, &t.name))
     };
     tables.sort_by(|a, b| {
-        b.1.cmp(&a.1)
+        b.1.total_cmp(&a.1)
             .then_with(|| used(b.0).total_cmp(&used(a.0)))
             .then_with(|| a.0.cmp(&b.0))
     });
@@ -352,7 +396,7 @@ mod tests {
         assert_eq!(names(&s, &got), ["orders", "customers", "invoices"]);
         assert_eq!(
             got[0].why,
-            ["name", "status: value 'cancelled'", "customer_id: name"]
+            ["status: value 'cancelled'", "name", "customer_id: name"]
         );
         assert_eq!(got[2].why, ["joins app.orders"]);
     }
@@ -410,5 +454,78 @@ mod tests {
         usage.record(UsageKind::Table, table_key("app", "warehouses"));
         let got = slice(&s, &usage, &KnownValues::new(), "email city", 2);
         assert_eq!(names(&s, &got)[..2], ["warehouses", "customers"]);
+    }
+
+    /// Tables with text columns, no keys.
+    fn plain(tables: &[(&str, &[&str])]) -> SchemaIndex {
+        let mut info = SchemaInfo::default();
+        for (table, columns) in tables {
+            info.tables.push(TableInfo {
+                schema: "app".into(),
+                name: (*table).into(),
+                ..Default::default()
+            });
+            info.columns.extend(columns.iter().map(|c| ColumnMeta {
+                schema: "app".into(),
+                table: (*table).into(),
+                name: (*c).into(),
+                data_type: "text".into(),
+                ..Default::default()
+            }));
+        }
+        SchemaIndex::new(info, dialect_for(DriverKind::Postgres), None)
+    }
+
+    #[test]
+    fn names_split_into_words() {
+        assert_eq!(name_words("InvoiceLine"), ["invoice", "line"]);
+        assert_eq!(name_words("changed_at"), ["changed", "at"]);
+        assert_eq!(name_words("meter2Reading"), ["meter2", "reading"]);
+        assert_eq!(name_words("HTTPServer"), ["httpserver"]);
+        assert!(name_words("__").is_empty());
+    }
+
+    #[test]
+    fn names_fit_by_whole_words_first() {
+        assert_eq!(name_score("customers", "customer"), 10);
+        assert_eq!(name_score("customer", "customers"), 10);
+        assert_eq!(name_score("InvoiceLine", "invoiceline"), 10);
+        assert_eq!(name_score("InvoiceLine", "invoice"), 6);
+        assert_eq!(name_score("InvoiceLine", "lines"), 5);
+        assert_eq!(name_score("contract_change", "changes"), 5);
+        // "changed" is another word than "change".
+        assert_eq!(name_score("changed_at", "change"), 4);
+        assert_eq!(name_score("exchange", "change"), 3);
+        assert_eq!(name_score("tariff", "change"), 0);
+    }
+
+    #[test]
+    fn a_wide_table_does_not_win_by_many_columns() {
+        let s = plain(&[
+            ("wide", &["status_a", "status_b", "status_c", "status_d"]),
+            ("status", &["id"]),
+        ]);
+        let got = slice(&s, &Usage::default(), &KnownValues::new(), "status", 1);
+        assert_eq!(names(&s, &got), ["status"]);
+        assert_eq!(got[0].why, ["name"]);
+    }
+
+    #[test]
+    fn a_word_most_tables_have_weighs_less() {
+        let s = plain(&[
+            ("orders", &["status"]),
+            ("items", &["status"]),
+            ("users", &["status"]),
+            ("refunds", &["invoice_id"]),
+        ]);
+        // "status" fits better, but three of four tables have it.
+        let got = slice(
+            &s,
+            &Usage::default(),
+            &KnownValues::new(),
+            "status invoice",
+            1,
+        );
+        assert_eq!(names(&s, &got), ["refunds"]);
     }
 }

@@ -504,7 +504,7 @@ app.orders (~300000 rows) — Customer orders; totals in EUR
   id bigint pk, user_id integer → app.users.id, status app.order_status {open, paid, cancelled}, \
 total numeric(10,2), ordered date \"Day the order was placed\"
   check total >= 0
-  why: comment: \"Customer orders; totals in EUR\", name; status: value 'cancelled'; ordered: name
+  why: comment: \"Customer orders; totals in EUR\"; status: value 'cancelled'; name
 
 app.users (~100000 rows) — Registered customers
   id integer pk, email text \"Login; unique\", email_key text, email_search tsvector
