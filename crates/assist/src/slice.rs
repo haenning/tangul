@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use crate::digest::digest;
 use crate::join_graph::JoinGraph;
+use crate::relatives::close_relatives;
 use crate::schema::SchemaIndex;
 use crate::usage::{Usage, UsageKind, table_key};
 
@@ -210,11 +211,16 @@ pub struct SliceTable {
     pub table: usize,
     /// What matched, or `joins <table>` for a neighbour.
     pub why: Vec<String>,
+    /// Its close relatives (audit copies, backups, …) folded into it, each with the
+    /// columns it adds.
+    pub relatives: Vec<(usize, Vec<String>)>,
 }
 
 /// The tables a question is about: the best matching ones (up to `max`), then their
 /// direct neighbours in the join graph (up to half as many again), so the joins
-/// between them are known. Learned usage breaks ties.
+/// between them are known. Learned usage breaks ties. A close relative of a table
+/// (see [`crate::relatives`]) takes no place of its own unless it fits the question
+/// better than its original; it is listed with it.
 pub fn slice(
     schema: &SchemaIndex,
     usage: &Usage,
@@ -249,9 +255,12 @@ pub fn slice(
             }
         }
     }
+    let relatives = close_relatives(schema);
+    let score_of = |t: usize| scored.get(&t).map_or(0.0, |s| s.0);
     let mut tables: Vec<(usize, f64, Vec<String>)> = scored
-        .into_iter()
-        .map(|(table, (score, why))| (table, score, why))
+        .iter()
+        .filter(|(t, (score, _))| relatives.get(t).is_none_or(|r| *score > score_of(r.of)))
+        .map(|(&table, (score, why))| (table, *score, why.clone()))
         .collect();
     let used = |ix: usize| {
         let t = schema.table(ix);
@@ -265,14 +274,21 @@ pub fn slice(
     tables.truncate(max);
     let mut out: Vec<SliceTable> = tables
         .into_iter()
-        .map(|(table, _, why)| SliceTable { table, why })
+        .map(|(table, _, why)| SliceTable {
+            table,
+            why,
+            relatives: Vec::new(),
+        })
         .collect();
     let graph = JoinGraph::new(schema, usage);
     let chosen: Vec<usize> = out.iter().map(|t| t.table).collect();
     let mut extra: Vec<(usize, usize)> = Vec::new();
     for &t in &chosen {
         for step in graph.neighbours(t) {
-            if !chosen.contains(&step.to) && !extra.iter().any(|(n, _)| *n == step.to) {
+            if !chosen.contains(&step.to)
+                && !relatives.contains_key(&step.to)
+                && !extra.iter().any(|(n, _)| *n == step.to)
+            {
                 extra.push((step.to, t));
             }
         }
@@ -285,8 +301,22 @@ pub fn slice(
             .map(|(table, of)| SliceTable {
                 table,
                 why: vec![format!("joins {}", schema.sql_name(of))],
+                relatives: Vec::new(),
             }),
     );
+    let shown: Vec<usize> = out.iter().map(|t| t.table).collect();
+    let mut folded: Vec<(&usize, &crate::relatives::Relative)> = relatives
+        .iter()
+        .filter(|(r, _)| !shown.contains(r))
+        .collect();
+    folded.sort_by_key(|(r, _)| **r);
+    for t in &mut out {
+        t.relatives = folded
+            .iter()
+            .filter(|(_, r)| r.of == t.table)
+            .map(|(r, rel)| (**r, rel.extra.clone()))
+            .collect();
+    }
     out
 }
 
@@ -294,7 +324,21 @@ pub fn slice(
 pub fn render(schema: &SchemaIndex, tables: &[SliceTable]) -> String {
     tables
         .iter()
-        .map(|t| format!("{}\n  why: {}", digest(schema, t.table), t.why.join("; ")))
+        .map(|t| {
+            let mut out = format!("{}\n  why: {}", digest(schema, t.table), t.why.join("; "));
+            if !t.relatives.is_empty() {
+                let relatives: Vec<String> = t
+                    .relatives
+                    .iter()
+                    .map(|(r, extra)| match extra.is_empty() {
+                        true => format!("{} (same columns)", schema.sql_name(*r)),
+                        false => format!("{} (+{})", schema.sql_name(*r), extra.join(", ")),
+                    })
+                    .collect();
+                out.push_str(&format!("\n  close relatives: {}", relatives.join(", ")));
+            }
+            out
+        })
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -527,5 +571,52 @@ mod tests {
             1,
         );
         assert_eq!(names(&s, &got), ["refunds"]);
+    }
+
+    #[test]
+    fn close_relatives_fold_into_their_original() {
+        let tariff: &[&str] = &["id", "code", "name", "price"];
+        let s = plain(&[
+            ("tariff", tariff),
+            (
+                "tariff_aud",
+                &["id", "code", "name", "price", "rev", "revtype"],
+            ),
+            (
+                "tariff_import",
+                &["id", "code", "name", "price", "import_status"],
+            ),
+        ]);
+        let got = slice(
+            &s,
+            &Usage::default(),
+            &KnownValues::new(),
+            "tariff price",
+            8,
+        );
+        assert_eq!(names(&s, &got), ["tariff"]);
+        assert_eq!(
+            got[0].relatives,
+            [
+                (1, vec!["rev".to_string(), "revtype".to_string()]),
+                (2, vec!["import_status".to_string()])
+            ]
+        );
+        assert!(render(&s, &got).ends_with(
+            "close relatives: app.tariff_aud (+rev, revtype), app.tariff_import (+import_status)"
+        ));
+        // A relative that fits the question better than its original keeps its place.
+        let got = slice(
+            &s,
+            &Usage::default(),
+            &KnownValues::new(),
+            "tariff import status",
+            8,
+        );
+        assert_eq!(names(&s, &got), ["tariff_import", "tariff"]);
+        assert_eq!(
+            got[1].relatives,
+            [(1, vec!["rev".to_string(), "revtype".to_string()])]
+        );
     }
 }

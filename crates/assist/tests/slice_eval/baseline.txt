@@ -1,5 +1,5 @@
 # schema_slice baseline (tests/slice_eval.rs; tokens: characters / 4)
-total: found 58/61 tables, 64321 tokens, 335 tables shown
+total: found 59/61 tables, 41342 tokens, 297 tables shown
 
 chinook: found 21/22 tables, 3142 tokens, 61 tables shown
   1/1    302 tok   4 tables  revenue per country
@@ -15,28 +15,28 @@ chinook: found 21/22 tables, 3142 tokens, 61 tables shown
   1/1    306 tok   4 tables  customers by city
   1/1    207 tok   3 tables  total sales per year
 
-energy: found 37/39 tables, 61179 tokens, 274 tables shown
-  2/2   3518 tok  12 tables  contracts per tariff
-  2/2   1687 tok  12 tables  customers with open invoices
-  1/1   3490 tok  12 tables  cancellations per reason
-  2/3   2774 tok  12 tables  meter readings of a delivery point  (missing: meter)
-  1/1   3535 tok  12 tables  contract confirmations sent last week
-  1/1   3527 tok  12 tables  estimated meter readings
-  2/2   2152 tok  12 tables  price changes of a tariff
-  1/2   2485 tok  12 tables  who changed the tariff  (missing: revinfo)
-  2/2   2631 tok  12 tables  commission per sales partner
-  2/2   1708 tok  12 tables  customers without sepa mandate
-  2/2   3503 tok  12 tables  dunning level of customers
-  1/1   3543 tok  12 tables  rejected supplier switches
-  2/2   1240 tok  12 tables  complaints per employee
-  2/2   2887 tok  12 tables  gross revenue per energy type
-  2/2   1915 tok  12 tables  annual consumption per grid operator
-  1/1   2674 tok  12 tables  accepted retention offers
-  1/1    119 tok   3 tables  failed jobs
-  2/2   3449 tok  12 tables  contracts sold by campaign
-  2/2   2293 tok  12 tables  payments by iban
-  1/1   3587 tok  12 tables  contract status changes
-  2/2   3506 tok  12 tables  advance payment per contract
-  1/1   1791 tok  12 tables  opened emails
-  1/1    947 tok   7 tables  UTILMD messages
-  1/1   2218 tok  12 tables  business customers
+energy: found 38/39 tables, 38200 tokens, 236 tables shown
+  2/2   1850 tok  12 tables  contracts per tariff
+  2/2   1915 tok  12 tables  customers with open invoices
+  1/1   1840 tok  11 tables  cancellations per reason
+  3/3   1618 tok  10 tables  meter readings of a delivery point
+  1/1   1925 tok  12 tables  contract confirmations sent last week
+  1/1   1437 tok   8 tables  estimated meter readings
+  2/2   1846 tok  12 tables  price changes of a tariff
+  1/2   1870 tok  12 tables  who changed the tariff  (missing: revinfo)
+  2/2   1437 tok   9 tables  commission per sales partner
+  2/2   1842 tok  12 tables  customers without sepa mandate
+  2/2   1882 tok  12 tables  dunning level of customers
+  1/1   1274 tok   6 tables  rejected supplier switches
+  2/2   1169 tok   9 tables  complaints per employee
+  2/2   1946 tok  12 tables  gross revenue per energy type
+  2/2   1567 tok  10 tables  annual consumption per grid operator
+  1/1   1318 tok   7 tables  accepted retention offers
+  1/1     51 tok   1 tables  failed jobs
+  2/2   1898 tok  12 tables  contracts sold by campaign
+  2/2   1404 tok   8 tables  payments by iban
+  1/1   1960 tok  12 tables  contract status changes
+  2/2   1936 tok  12 tables  advance payment per contract
+  1/1   1443 tok   9 tables  opened emails
+  1/1    844 tok   4 tables  UTILMD messages
+  1/1   1928 tok  12 tables  business customers

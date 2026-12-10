@@ -13,7 +13,7 @@
 //! - `audit <suffix>`: an Envers copy of every table so far (`rev`, `revtype`) and `revinfo`
 //!
 //! Questions (`slice_eval/*.questions`): `question => table, table`. A table counts as
-//! found wherever it is in the slice, also as a neighbour.
+//! found wherever it is in the slice, also as a neighbour or a folded close relative.
 //!
 //! `TANGUL_EVAL_SHOW=<question>` prints what the AI gets for that question (add
 //! `-- --nocapture`).
@@ -286,7 +286,8 @@ fn evaluate(name: &str) -> Vec<Row> {
             }
             let shown: Vec<&str> = tables
                 .iter()
-                .map(|t| schema.table(t.table).name.as_str())
+                .flat_map(|t| std::iter::once(t.table).chain(t.relatives.iter().map(|r| r.0)))
+                .map(|t| schema.table(t).name.as_str())
                 .collect();
             let missing: Vec<String> = needed
                 .iter()

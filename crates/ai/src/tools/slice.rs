@@ -28,6 +28,9 @@ struct Table {
     name: String,
     why: Vec<String>,
     digest: String,
+    /// Close relatives folded into it (audit copies, backups, …).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    relatives: Vec<String>,
 }
 
 #[async_trait]
@@ -76,6 +79,11 @@ impl Tool for SchemaSlice {
                 name: conn.schema.sql_name(t.table),
                 digest: digest(&conn.schema, t.table),
                 why: t.why,
+                relatives: t
+                    .relatives
+                    .iter()
+                    .map(|(r, _)| conn.schema.sql_name(*r))
+                    .collect(),
             })
             .collect();
         Ok(ToolOutput::new(&tables, text))
