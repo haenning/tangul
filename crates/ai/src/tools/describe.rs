@@ -1,4 +1,4 @@
-//! `describe_table`: everything known about one table or view.
+//! `describe_table`: everything known about a table or view, or several at once.
 
 use async_trait::async_trait;
 use schemars::JsonSchema;
@@ -17,13 +17,18 @@ use crate::tool::{Tool, ToolError, ToolOutput, input, schema_of};
 /// Longest generated-column expression shown; longer ones only say their length.
 const GENERATED_CHARS: usize = 120;
 
+/// Tables described in one call at most.
+const MAX_TABLES: usize = 10;
+
 pub(crate) struct DescribeTable;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Input {
     /// The table or view: `orders` or `schema.orders`.
-    table: String,
+    table: Option<String>,
+    /// Several at once, instead of `table` (at most 10).
+    tables: Option<Vec<String>>,
     /// A name from list_connections; can be left out when there is only one.
     connection: Option<String>,
 }
@@ -260,7 +265,8 @@ impl Tool for DescribeTable {
     fn description(&self) -> &'static str {
         "Everything known about a table or view: columns with types, keys, defaults, \
          enum values and comments; foreign keys both ways; indexes; checks; the row \
-         estimate; a view's query. Use it before writing SQL against a table."
+         estimate; a view's query. Use it before writing SQL against a table; for \
+         several, name them all in `tables` in one call."
     }
 
     fn input_schema(&self) -> Value {
@@ -268,16 +274,70 @@ impl Tool for DescribeTable {
     }
 
     async fn call(&self, ctx: &Ctx, value: Value) -> Result<ToolOutput, ToolError> {
-        let Input { table, connection } = input(value)?;
-        let conn = ctx.conn(connection.as_deref())?;
-        let ix = resolve_table(&conn.schema, &table)?;
-        let mut d = describe(&conn.schema, &conn.usage, ix);
-        let table = conn.schema.table(ix);
-        for c in &mut d.columns {
-            let mode = conn.mode(&table.schema, &table.name, &c.name);
-            c.ai_view = (mode != Mode::Visible).then(|| mode.word());
+        let Input {
+            table,
+            tables,
+            connection,
+        } = input(value)?;
+        let names: Vec<String> = match (table, tables) {
+            (Some(t), None) => vec![t],
+            (None, Some(ts)) if !ts.is_empty() => ts,
+            (Some(_), Some(_)) => {
+                return Err(ToolError::BadInput("give table or tables, not both".into()));
+            }
+            _ => return Err(ToolError::BadInput("give table or tables".into())),
+        };
+        if names.len() > MAX_TABLES {
+            return Err(ToolError::BadInput(format!(
+                "at most {MAX_TABLES} tables at once"
+            )));
         }
-        let text = text(&d);
-        Ok(ToolOutput::new(&d, text))
+        let conn = ctx.conn(connection.as_deref())?;
+        let one = names.len() == 1;
+        let (mut found, mut missing) = (Vec::new(), Vec::new());
+        for name in &names {
+            let ix = match resolve_table(&conn.schema, name) {
+                Ok(ix) => ix,
+                // One table: the error says what to do instead.
+                Err(e) if one => return Err(e),
+                Err(_) => {
+                    missing.push(name.as_str());
+                    continue;
+                }
+            };
+            if found.iter().any(|(i, _)| *i == ix) {
+                continue;
+            }
+            let mut d = describe(&conn.schema, &conn.usage, ix);
+            let table = conn.schema.table(ix);
+            for c in &mut d.columns {
+                let mode = conn.mode(&table.schema, &table.name, &c.name);
+                c.ai_view = (mode != Mode::Visible).then(|| mode.word());
+            }
+            found.push((ix, d));
+        }
+        if found.is_empty() {
+            return Err(ToolError::NotFound(format!(
+                "tables {}; search_schema finds tables by name or comment",
+                missing.join(", ")
+            )));
+        }
+        let mut text = found
+            .iter()
+            .map(|(_, d)| text(d))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !missing.is_empty() {
+            text.push_str(&format!(
+                "\n\nnot found: {} (search_schema finds tables by name or comment)",
+                missing.join(", ")
+            ));
+        }
+        let descriptions: Vec<Description> = found.into_iter().map(|(_, d)| d).collect();
+        Ok(if one {
+            ToolOutput::new(&descriptions[0], text)
+        } else {
+            ToolOutput::new(&descriptions, text)
+        })
     }
 }

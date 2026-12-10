@@ -252,7 +252,11 @@ async fn every_tool_has_a_schema_and_a_description() {
         .find(|s| s.name == "describe_table")
         .unwrap()
         .input_schema;
-    assert_eq!(describe["required"], json!(["table"]));
+    assert_eq!(describe["required"], serde_json::Value::Null);
+    assert_eq!(
+        describe["properties"]["tables"]["type"],
+        json!(["array", "null"])
+    );
     assert!(
         describe["properties"]["table"]["description"]
             .as_str()
@@ -309,6 +313,30 @@ checks:
         text(&ctx, "describe_table", json!({"table": "app.orders"})).await,
         expected
     );
+    // Several at once: one after another, a name given twice once, unknown ones
+    // named at the end; only unknown ones are an error.
+    let users = text(&ctx, "describe_table", json!({"table": "users"})).await;
+    assert_eq!(
+        text(
+            &ctx,
+            "describe_table",
+            json!({"tables": ["orders", "users", "app.orders", "nope"]})
+        )
+        .await,
+        format!(
+            "{expected}\n\n{users}\n\nnot found: nope (search_schema finds tables by name \
+             or comment)"
+        )
+    );
+    for input in [
+        json!({"tables": ["nope", "gone"]}),
+        json!({"tables": []}),
+        json!({}),
+        json!({"table": "orders", "tables": ["users"]}),
+        json!({"tables": vec!["orders"; 11]}),
+    ] {
+        error(&ctx, "describe_table", input).await;
+    }
     assert_eq!(
         text(&ctx, "describe_table", json!({"table": "users"})).await,
         "\
