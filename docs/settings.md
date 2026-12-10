@@ -148,10 +148,35 @@ compared (B) cells and `NULL` look; a key left out is derived from the theme's c
       "hide": [],
       "block_queries": []
     }
-  }
+  },
+  "columns": {}
 }
 ```
 
-What AI tools see of this database's rows; see [What the AI sees of your
+`ai`: what AI tools see of this database's rows; see [What the AI sees of your
 rows](ai-view.md). Keys under `ai` it doesn't know, or a newer `"version"`, make
 the file fail, and then AI tools see no rows, so a typo never leaves data open.
+
+`columns`: extensions of columns' values in the results grid, e.g. a link to an
+admin page for an id:
+
+```
+"columns": {
+  "public.users.id": { "extend": "https://admin.example.com/users/{value}" },
+  "..energy_kwh": { "extend": "{value} kWh", "show": true }
+}
+```
+
+- Keys are column patterns as in content blocking (`schema.table.column`, an empty
+  part any name, `*` within a part, case ignored), without `!`. Where several match
+  a column, the last one decides.
+- `extend`: a text with `{value}` (the only variable so far; `{{` and `}}` are
+  braces). In a link the value is percent-encoded.
+- `show` (default `false`): the cell shows the value and links to the extended text,
+  which must then start with `http://` or `https://`. With `true` the cell shows the
+  extended text, a link if it is a web address.
+- Only what the grid shows changes: copying, filters, sorting, the value viewer and
+  exports keep the value. A column gets an extension only where it is clearly that
+  table column (as typed, renamed or through `*`; not computed, not in a `UNION`).
+- A mistake here makes the whole file fail, like one under `ai` (AI tools then see
+  no rows); the file's tab says what is wrong.

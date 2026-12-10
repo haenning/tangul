@@ -20,6 +20,7 @@ pub mod join_graph;
 pub mod json;
 pub mod last_run;
 pub mod lexer;
+pub mod links;
 pub mod mark;
 pub mod nl;
 pub mod perf;

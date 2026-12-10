@@ -535,6 +535,18 @@ impl ResultView {
         });
     }
 
+    /// What the database's settings extend the result's columns with (`columns`).
+    pub fn set_extensions(
+        &mut self,
+        extensions: Vec<Option<tangul_assist::links::ColumnExtension>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().extensions = extensions;
+            cx.notify();
+        });
+    }
+
     /// `sql` was sent to the engine as `query`: a run of its own.
     pub fn started(&mut self, query: QueryId, sql: &str, cx: &mut Context<Self>) {
         self.running = Some(query);

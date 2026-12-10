@@ -35,6 +35,7 @@ use tangul_assist::columns::{ColumnFacts, TagKind};
 use tangul_assist::copy;
 use tangul_assist::dialect::Dialect;
 use tangul_assist::export::{self, Quoted};
+use tangul_assist::links::{self, ColumnExtension};
 use tangul_assist::mark::{Keys, Mark, tsv};
 use tangul_assist::refine::{ColumnKind, Refine};
 use tangul_assist::{edit::RowEdit, related::RelatedLink};
@@ -107,6 +108,8 @@ pub struct ResultsDelegate {
     view: Option<WeakEntity<ResultView>>,
     /// Per result column, what the schema says about it (keys, type).
     pub facts: Vec<Option<ColumnFacts>>,
+    /// Per result column, its extension from the database's settings (`columns`).
+    pub extensions: Vec<Option<ColumnExtension>>,
     /// Filters and sort applied to the result (shown in the headers).
     pub refine: Refine,
     /// The result can be filtered, sorted and paged (a single SELECT).
@@ -175,6 +178,7 @@ impl ResultsDelegate {
         self.related.clear();
         self.edit = None;
         self.facts.clear();
+        self.extensions.clear();
         self.more = false;
         self.hovered = None;
         self.filter_open = None;
@@ -190,6 +194,14 @@ impl ResultsDelegate {
         self.facts = facts;
         self.stats = None;
         self.marked_stats = None;
+    }
+
+    /// What cell (`row`, `col`) shows instead of its value, and where it links to
+    /// (`None` for NULL and empty values).
+    pub fn cell_link(&self, row: usize, col: usize) -> Option<links::Cell> {
+        let value = self.result.cell(row, col).filter(|v| !v.is_empty())?;
+        let extension = self.extensions.get(col).and_then(Option::as_ref);
+        Some(links::cell(value, extension))
     }
 
     /// Drops the rows but keeps the columns (and their widths, keys, filters): a
@@ -1727,6 +1739,14 @@ impl TableDelegate for ResultsDelegate {
         let n_cols = self.result.columns().len();
         if let (Some(col), Some(view)) = (self.menu_col.filter(|&c| c < n_cols), self.view.clone())
         {
+            if let Some(link) = self.cell_link(row_ix, col).and_then(|c| c.link) {
+                menu = menu
+                    .item(
+                        PopupMenuItem::new("Open link")
+                            .on_click(move |_, _, cx| cx.open_url(&link)),
+                    )
+                    .separator();
+            }
             // The value viewer: this cell as A, or as B next to the inspected one.
             let inspect = view.clone();
             menu = menu.item(
@@ -1882,7 +1902,10 @@ impl TableDelegate for ResultsDelegate {
         .map(|(id, m)| {
             let text: SharedString = match self.result.cell(row_ix, col_ix) {
                 None => "NULL".into(),
-                Some(v) => display_value(v),
+                Some(v) => match self.cell_link(row_ix, col_ix).and_then(|c| c.shown) {
+                    Some(shown) => display_value(&shown),
+                    None => display_value(v),
+                },
             };
             (id, m, text)
         });
@@ -2008,18 +2031,27 @@ impl TableDelegate for ResultsDelegate {
             );
         // The value, clipped to the cell (the marks above reach over its padding).
         let value = div().size_full().overflow_hidden().whitespace_nowrap();
+        let shown = self.cell_link(row_ix, col_ix);
+        let link = shown.as_ref().and_then(|c| c.link.clone());
+        let cell = cell.when_some(link, |d, link| {
+            d.group(CELL_GROUP)
+                .child(link_button(col_ix, link.into(), cx))
+        });
         cell.child(match self.result.cell(row_ix, col_ix) {
             None => value.text_color(null).child("NULL"),
             // Nothing more to show for an empty string.
             Some("") => value,
             Some(text) => {
-                let full: SharedString = peek_text(text).into();
+                let text = shown
+                    .and_then(|c| c.shown)
+                    .unwrap_or_else(|| text.to_string());
+                let full: SharedString = peek_text(&text).into();
                 value.child(
                     HoverCard::new(("peek", col_ix))
                         .anchor(Anchor::TopLeft)
                         .open_delay(PEEK_DELAY)
                         .appearance(false)
-                        .trigger(div().child(display_value(text)))
+                        .trigger(div().child(display_value(&text)))
                         .content(move |_, _, cx| {
                             peek_card(full.clone(), family.clone(), font_size, cx)
                         }),
@@ -2027,6 +2059,47 @@ impl TableDelegate for ResultsDelegate {
             }
         })
     }
+}
+
+/// The group of a cell with a link: its button shows while the cell is hovered.
+const CELL_GROUP: &str = "grid-cell";
+
+/// The button that opens a cell's link: at the cell's right end while it is
+/// hovered; hovering it shows the whole address. A click on it opens the link and
+/// leaves the mark as it is.
+fn link_button(col_ix: usize, link: SharedString, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let tooltip = link.clone();
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .flex()
+        .items_center()
+        .invisible()
+        .group_hover(CELL_GROUP, |s| s.visible())
+        .child(
+            div()
+                .id(("open-link", col_ix))
+                .test_support()
+                .size(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.background)
+                .text_color(theme.muted_foreground)
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme.foreground).bg(theme.secondary))
+                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                .child(Icon::new(Lucide::SquareArrowOutUpRight).xsmall())
+                // Not a click on the cell: the mark stays.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| cx.open_url(&link)),
+        )
 }
 
 /// The start of `value` for the hover card.
@@ -2135,6 +2208,37 @@ mod tests {
         }
         d.result.append(batch);
         d
+    }
+
+    #[test]
+    fn extensions_change_what_cells_show_not_their_values() {
+        let mut d = delegate();
+        let extensions: tangul_core::extend::ColumnExtensions = serde_json::from_str(
+            r##"{"..id": {"extend": "#{value} (https://x.io/{value})", "show": true}}"##,
+        )
+        .unwrap();
+        let facts = |c: &str| ColumnFacts {
+            schema: "s".into(),
+            table: "t".into(),
+            column: c.into(),
+            ..Default::default()
+        };
+        d.extensions = tangul_assist::links::result_extensions(
+            &extensions,
+            &[Some(facts("id")), Some(facts("note"))],
+            "select id, note from t",
+        );
+        let shown = d.cell_link(0, 0).unwrap();
+        assert_eq!(shown.shown.as_deref(), Some("#1 (https://x.io/1)"));
+        assert_eq!(shown.link, None, "not a web address as a whole");
+        assert_eq!(d.cell_link(0, 1).unwrap().shown, None);
+        assert_eq!(d.cell_link(1, 1), None, "NULL");
+        // Copying keeps the value.
+        let all = |r, c| d.result.cell(r, c);
+        assert!(tsv(&[0], &[0], all, None).starts_with('1'));
+        // A new result has no extensions until it is told.
+        d.reset(vec![ColumnInfo { name: "id".into() }]);
+        assert!(d.extensions.is_empty());
     }
 
     #[test]

@@ -6,7 +6,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
 
 ## Layout
 
-- `crates/core`: shared types, no I/O (incl. chart settings, boards and learned usage as stored)
+- `crates/core`: shared types, no I/O (incl. chart settings, boards and learned usage as stored,
+  column extensions: `extend.rs`)
 - `crates/drivers`: sessions per database (text protocol); a Cargo feature each
 - `crates/engine`: tokio backend thread; front ends talk to it only via `Command` / `Event`
   (streamed into tabs) or `EngineHandle::query` (the whole result, for everything else).
@@ -15,7 +16,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   filters; settings files read with positions and checked value by value: `json`;
   editing content-blocking rules: `ai_rules`; the performance boards' templates:
   `perf`, their SQL per database in `dialect/<db>/perf.rs`, offered by what the server
-  has); put testable logic here
+  has; links in results, web addresses and column extensions: `links`); put testable
+  logic here
 - `crates/tunnel`: SSH tunnels
 - `crates/data`: everything stored on disk, no UI (profiles; their secrets in one
   Keychain item, `secrets.rs`, so an update asks once; `local.db`

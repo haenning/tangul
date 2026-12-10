@@ -45,6 +45,7 @@ fn closed() -> DatabaseSettings {
         ai: DatabaseAi {
             content_blocking: AiColumns::closed(),
         },
+        ..DatabaseSettings::default()
     }
 }
 
