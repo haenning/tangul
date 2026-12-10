@@ -77,6 +77,7 @@ impl Tool for SearchSchema {
         if query.trim().is_empty() {
             return Err(ToolError::BadInput("query is empty".into()));
         }
+        super::common_values::ensure(ctx, connection.as_deref()).await;
         let conn = ctx.conn(connection.as_deref())?;
         let hits = search(
             &conn.schema,

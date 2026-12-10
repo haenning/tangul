@@ -124,9 +124,16 @@ pub async fn answer(
         if calls.is_empty() {
             return Ok(());
         }
+        // The calls of one reply don't depend on each other: they run at once, and
+        // their results keep the order of the calls.
+        let outcomes = futures::future::join_all(
+            calls
+                .iter()
+                .map(|call| registry.call(ctx, &call.name, call.input.clone())),
+        )
+        .await;
         let mut results = Vec::new();
-        for call in calls {
-            let outcome = registry.call(ctx, &call.name, call.input.clone()).await;
+        for (call, outcome) in calls.into_iter().zip(outcomes) {
             let (content, ok) = match outcome {
                 Ok(out) => (out.text, true),
                 Err(e) => (e.to_string(), false),
@@ -313,6 +320,68 @@ mod tests {
             &results.parts[1],
             Part::ToolResult(ToolResult { is_error: true, .. })
         ));
+    }
+
+    /// Waits until both of its calls have started: only calls that run at once
+    /// get past it.
+    struct Meet(tokio::sync::Barrier);
+
+    #[async_trait]
+    impl crate::tool::Tool for Meet {
+        fn name(&self) -> &'static str {
+            "meet"
+        }
+        fn description(&self) -> &'static str {
+            "test"
+        }
+        fn input_schema(&self) -> Value {
+            json!({})
+        }
+        async fn call(
+            &self,
+            _ctx: &Ctx,
+            input: Value,
+        ) -> Result<crate::tool::ToolOutput, crate::tool::ToolError> {
+            self.0.wait().await;
+            Ok(crate::tool::ToolOutput::new(&input, input.to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn runs_the_calls_of_one_reply_at_once_in_order() {
+        let script = Script::new(vec![
+            Ok(Message::assistant(vec![
+                call("1", "meet", json!({"n": 1})),
+                call("2", "meet", json!({"n": 2})),
+            ])),
+            Ok(Message::assistant(vec![Part::Text { text: "ok".into() }])),
+        ]);
+        let registry = Registry::of(vec![Box::new(Meet(tokio::sync::Barrier::new(2)))]);
+        let mut events = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            answer(
+                &script,
+                &registry,
+                &ctx(),
+                &settings(4),
+                &[Message::user("go")],
+                &mut |e| events.push(e),
+            ),
+        )
+        .await
+        .expect("the calls ran one after the other")
+        .unwrap();
+        let seen = script.seen.lock().unwrap();
+        let results: Vec<_> = seen[1].messages[2]
+            .parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::ToolResult(r) => Some((r.call_id.as_str(), r.content.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results, [("1", r#"{"n":1}"#), ("2", r#"{"n":2}"#)]);
     }
 
     #[tokio::test]

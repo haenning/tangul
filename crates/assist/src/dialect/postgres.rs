@@ -252,6 +252,61 @@ impl Dialect for Postgres {
         Some(perf::FACTS)
     }
 
+    /// `pg_stats` only has rows for columns the user may read.
+    fn common_values_sql(&self) -> Option<&'static str> {
+        Some(
+            "SELECT schemaname, tablename, attname, most_common_vals::text \
+             FROM pg_catalog.pg_stats \
+             WHERE schemaname NOT IN ('pg_catalog', 'information_schema') \
+             AND schemaname NOT LIKE 'pg_toast%' AND schemaname NOT LIKE 'pg_temp%' \
+             AND most_common_vals IS NOT NULL AND n_distinct BETWEEN 1 AND 50",
+        )
+    }
+
+    /// An array's text: `{open,paid,"with space","a \"quote\"",NULL}`; `NULL`s and
+    /// nested arrays (array columns) are left out.
+    fn common_values(&self, cell: &str) -> Vec<String> {
+        let Some(inner) = cell.strip_prefix('{').and_then(|c| c.strip_suffix('}')) else {
+            return Vec::new();
+        };
+        if inner.starts_with('{') {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut chars = inner.chars().peekable();
+        while chars.peek().is_some() {
+            let mut value = String::new();
+            let quoted = chars.peek() == Some(&'"');
+            if quoted {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => value.extend(chars.next()),
+                        '"' => break,
+                        c => value.push(c),
+                    }
+                }
+                // Up to the comma after the closing quote.
+                for c in chars.by_ref() {
+                    if c == ',' {
+                        break;
+                    }
+                }
+            } else {
+                for c in chars.by_ref() {
+                    if c == ',' {
+                        break;
+                    }
+                    value.push(c);
+                }
+            }
+            if quoted || !value.eq_ignore_ascii_case("null") {
+                out.push(value);
+            }
+        }
+        out
+    }
+
     fn perf_boards(&self, facts: &Facts) -> Vec<Offer> {
         perf::boards(facts)
     }
@@ -287,5 +342,26 @@ impl Dialect for Postgres {
             "pg_file_write",
             "dblink",
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn common_values_from_an_array() {
+        let d = Postgres;
+        assert_eq!(
+            d.common_values(r#"{open,paid,"with space","a \"quote\"","a\\b",NULL,"NULL"}"#),
+            ["open", "paid", "with space", "a \"quote\"", "a\\b", "NULL"]
+        );
+        assert_eq!(d.common_values("{}"), Vec::<String>::new());
+        assert!(d.common_values("{{a,b},{c,d}}").is_empty());
+        assert!(d.common_values("not an array").is_empty());
+        let sql = d.common_values_sql().unwrap();
+        // A read the gate lets readers (the assistant) run, one statement.
+        assert!(crate::guard::not_reads(sql).is_empty());
+        assert_eq!(crate::guard::not_one_read(sql), None);
     }
 }

@@ -817,6 +817,11 @@ async fn postgres() {
         eprintln!("TANGUL_TEST_PG not set, skipping");
         return;
     };
+    let cfg_reader = ConnectConfig {
+        user: "tangul_cv_reader".into(),
+        password: None,
+        ..cfg.clone()
+    };
     common_checks(DriverKind::Postgres, cfg.clone(), "SELECT pg_sleep(30)").await;
     schema_checks(DriverKind::Postgres, cfg.clone()).await;
     writable_checks(DriverKind::Postgres, cfg.clone()).await;
@@ -854,6 +859,54 @@ async fn postgres() {
     editor_checks(&mut h, DriverKind::Postgres, "SELECT tangul_ai_sneak()").await;
     h.run(TabId(1), "DROP FUNCTION tangul_ai_sneak()").await;
     lock_wait_checks(&mut h).await;
+    common_values_checks(&mut h, cfg_reader).await;
+}
+
+/// The statistics' common values (what `schema_slice` matches words against): read
+/// as the assistant through the gate, split by the dialect, and only of tables the
+/// connecting user may read.
+async fn common_values_checks(h: &mut Harness, reader: ConnectConfig) {
+    let d = tangul_assist::dialect::dialect_for(DriverKind::Postgres);
+    let sql = d.common_values_sql().unwrap();
+    let tab = TabId(13);
+    h.set(false, None);
+    for setup in [
+        "DROP TABLE IF EXISTS tangul_cv_test",
+        "DROP ROLE IF EXISTS tangul_cv_reader",
+        "CREATE TABLE tangul_cv_test (kind text, n int)",
+        "INSERT INTO tangul_cv_test SELECT CASE WHEN g % 10 < 5 THEN 'UTILMD' \
+         WHEN g % 10 < 8 THEN 'MS CONS' ELSE 'a \"quoted\" one' END, g \
+         FROM generate_series(1, 1000) g",
+        "ANALYZE tangul_cv_test",
+        "CREATE ROLE tangul_cv_reader LOGIN",
+    ] {
+        assert_eq!(h.run(tab, setup).await.error, None, "{setup}");
+    }
+    let values = async |h: &mut Harness, column: &str| {
+        let options = QueryOptions::new(Caller::Assistant);
+        let out = h
+            .engine
+            .query(QueryId(3000), h.conn, sql, options)
+            .await
+            .unwrap();
+        let set = &out.results[0];
+        (0..set.row_count())
+            .find(|&r| set.cell(r, 1) == Some("tangul_cv_test") && set.cell(r, 2) == Some(column))
+            .map(|r| d.common_values(set.cell(r, 3).unwrap()))
+    };
+    let mut kinds = values(h, "kind")
+        .await
+        .expect("statistics of tangul_cv_test.kind");
+    kinds.sort();
+    assert_eq!(kinds, ["MS CONS", "UTILMD", "a \"quoted\" one"]);
+    // A column of many distinct values isn't one.
+    assert_eq!(values(h, "n").await, None);
+    // A user who may not read the table sees nothing of it.
+    let mut r = Harness::connect(DriverKind::Postgres, reader).await;
+    assert_eq!(values(&mut r, "kind").await, None);
+    drop_harness(r).await;
+    h.run(tab, "DROP TABLE tangul_cv_test").await;
+    h.run(tab, "DROP ROLE tangul_cv_reader").await;
 }
 
 /// A query's plan, asked for as a board's read (what an AI's tile queries get

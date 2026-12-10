@@ -1,0 +1,46 @@
+# The Chinook sample database (a music store), as on Postgres with its original
+# CamelCase names. Small and clean: the easy case.
+
+table Artist ~275
+  ArtistId integer pk, Name varchar(120)
+
+table Album ~347
+  AlbumId integer pk, Title varchar(160), ArtistId integer -> Artist.ArtistId
+
+table Track ~3503
+  TrackId integer pk, Name varchar(200), AlbumId integer -> Album.AlbumId,
+  MediaTypeId integer -> MediaType.MediaTypeId, GenreId integer -> Genre.GenreId,
+  Composer varchar(220), Milliseconds integer, Bytes integer, UnitPrice numeric(10,2)
+
+table MediaType ~5
+  MediaTypeId integer pk, Name varchar(120)
+
+table Genre ~25
+  GenreId integer pk, Name varchar(120)
+
+table Playlist ~18
+  PlaylistId integer pk, Name varchar(120)
+
+table PlaylistTrack ~8715
+  PlaylistId integer pk -> Playlist.PlaylistId, TrackId integer pk -> Track.TrackId
+
+table Invoice ~412
+  InvoiceId integer pk, CustomerId integer -> Customer.CustomerId, InvoiceDate timestamp,
+  BillingAddress varchar(70), BillingCity varchar(40), BillingState varchar(40),
+  BillingCountry varchar(40), BillingPostalCode varchar(10), Total numeric(10,2)
+
+table InvoiceLine ~2240
+  InvoiceLineId integer pk, InvoiceId integer -> Invoice.InvoiceId,
+  TrackId integer -> Track.TrackId, UnitPrice numeric(10,2), Quantity integer
+
+table Customer ~59
+  CustomerId integer pk, FirstName varchar(40), LastName varchar(20), Company varchar(80),
+  Address varchar(70), City varchar(40), State varchar(40), Country varchar(40),
+  PostalCode varchar(10), Phone varchar(24), Fax varchar(24), Email varchar(60),
+  SupportRepId integer -> Employee.EmployeeId
+
+table Employee ~8
+  EmployeeId integer pk, LastName varchar(20), FirstName varchar(20), Title varchar(30),
+  ReportsTo integer -> Employee.EmployeeId, BirthDate timestamp, HireDate timestamp,
+  Address varchar(70), City varchar(40), State varchar(40), Country varchar(40),
+  PostalCode varchar(10), Phone varchar(24), Fax varchar(24), Email varchar(60)
