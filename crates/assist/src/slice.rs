@@ -2,7 +2,7 @@
 //! comments or enum values match its words, plus their direct neighbours in the join
 //! graph. What an assistant needs to write the query, instead of the whole schema.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::digest::{digest, digest_some};
 use crate::join_graph::{JoinGraph, JoinStep};
@@ -205,6 +205,17 @@ pub fn matches(schema: &SchemaIndex, query: &str, known: &KnownValues) -> Vec<Ma
 /// Matching tables in a slice unless the caller asks for another number.
 pub const MAX_TABLES: usize = 8;
 
+/// How much the user's own use of a table adds to its score: this times the log of
+/// its uses (decayed by age, see [`Usage::score`]), at most [`MAX_USAGE_BOOST`].
+const USAGE_WEIGHT: f64 = 0.1;
+const MAX_USAGE_BOOST: f64 = 0.25;
+
+/// How much more a hit in a table's name counts than one in a column.
+const NAME_WEIGHT: f64 = 2.0;
+
+/// How much a hit in a foreign key column counts: it is about the other table.
+const FOREIGN_KEY_WEIGHT: f64 = 0.5;
+
 /// Join steps at most between two matching tables for the tables between them to
 /// be in the slice.
 const MAX_PATH: usize = 3;
@@ -216,6 +227,8 @@ const ALL_COLUMNS_UP_TO: usize = 15;
 #[derive(Debug, Clone, Default)]
 struct Scored {
     score: f64,
+    /// The part of `score` its name earned.
+    name: f64,
     why: Vec<String>,
     columns: Vec<usize>,
 }
@@ -237,9 +250,10 @@ pub struct SliceTable {
 
 /// The tables a question is about: the best matching ones (up to `max`), then their
 /// direct neighbours in the join graph (up to half as many again), so the joins
-/// between them are known. Learned usage breaks ties. A close relative of a table
-/// (see [`crate::relatives`]) takes no place of its own unless it fits the question
-/// better than its original; it is listed with it.
+/// between them are known. Tables the user works with fit a little better, and
+/// learned usage breaks ties. A close relative of a table
+/// (see [`crate::relatives`]) takes no place of its own unless one of its own columns
+/// or its name fits the question better than its original; it is listed with it.
 pub fn slice(
     schema: &SchemaIndex,
     usage: &Usage,
@@ -249,18 +263,45 @@ pub fn slice(
 ) -> Vec<SliceTable> {
     // Per word, each table counts its best hit (its name or one column), weighed by
     // how rare the word is: a word most tables have says little about where data is.
+    // A table's name says most about what it holds; a foreign key column is about
+    // the table it points to.
     let tables_count = schema.tables().len().max(1) as f64;
+    let foreign_keys: HashSet<(usize, String)> = schema
+        .info()
+        .foreign_keys
+        .iter()
+        .filter(|f| f.columns.len() == 1)
+        .filter_map(|f| {
+            let t = schema.resolve(Some(&f.schema), &f.table)?;
+            Some((t, f.columns[0].to_lowercase()))
+        })
+        .collect();
+    let weight = |m: &Match| match m.column {
+        None => NAME_WEIGHT,
+        Some(c) => {
+            let name = schema.columns(m.table)[c].name.to_lowercase();
+            if foreign_keys.contains(&(m.table, name)) {
+                FOREIGN_KEY_WEIGHT
+            } else {
+                1.0
+            }
+        }
+    };
     let mut scored: HashMap<usize, Scored> = HashMap::new();
     for term in terms(question) {
-        let mut best: HashMap<usize, (u32, String, Option<usize>)> = HashMap::new();
+        let mut best: HashMap<usize, (f64, String, Option<usize>)> = HashMap::new();
         for m in matches(schema, &term, known) {
-            best.entry(m.table).or_insert_with(|| {
-                let why = match m.column {
-                    Some(c) => format!("{}: {}", schema.columns(m.table)[c].name, m.why),
-                    None => m.why.clone(),
-                };
-                (m.score, why, m.column)
-            });
+            let score = f64::from(m.score) * weight(&m);
+            let why = match m.column {
+                Some(c) => format!("{}: {}", schema.columns(m.table)[c].name, m.why),
+                None => m.why.clone(),
+            };
+            match best.get(&m.table) {
+                Some((b, ..)) if *b >= score => {}
+                _ => {
+                    best.insert(m.table, (score, why, m.column));
+                }
+            }
         }
         if best.is_empty() {
             continue;
@@ -268,7 +309,10 @@ pub fn slice(
         let rarity = (1.0 + tables_count / best.len() as f64).ln();
         for (table, (score, why, column)) in best {
             let entry = scored.entry(table).or_default();
-            entry.score += f64::from(score) * rarity;
+            entry.score += score * rarity;
+            if column.is_none() {
+                entry.name += score * rarity;
+            }
             if !entry.why.contains(&why) {
                 entry.why.push(why);
             }
@@ -277,17 +321,32 @@ pub fn slice(
             }
         }
     }
-    let relatives = close_relatives(schema);
-    let score_of = |t: usize| scored.get(&t).map_or(0.0, |s| s.score);
-    let mut tables: Vec<(usize, Scored)> = scored
-        .iter()
-        .filter(|(t, s)| relatives.get(t).is_none_or(|r| s.score > score_of(r.of)))
-        .map(|(&table, s)| (table, s.clone()))
-        .collect();
+    // What the user works with fits a little better: a capped boost, only for
+    // tables that match already.
     let used = |ix: usize| {
         let t = schema.table(ix);
         usage.score(UsageKind::Table, &table_key(&t.schema, &t.name))
     };
+    for (&table, s) in scored.iter_mut() {
+        s.score *= 1.0 + (USAGE_WEIGHT * used(table).ln_1p()).min(MAX_USAGE_BOOST);
+    }
+    let relatives = close_relatives(schema);
+    // A relative keeps a place of its own only for what its original lacks: a column
+    // of its own that matched, or a name that fits better.
+    let own_fit = |t: usize, s: &Scored| {
+        relatives.get(&t).is_none_or(|r| {
+            let columns = schema.columns(t);
+            s.columns
+                .iter()
+                .any(|&c| r.extra.contains(&columns[c].name))
+                || s.name > scored.get(&r.of).map_or(0.0, |o| o.name)
+        })
+    };
+    let mut tables: Vec<(usize, Scored)> = scored
+        .iter()
+        .filter(|(t, s)| own_fit(**t, s))
+        .map(|(&table, s)| (table, s.clone()))
+        .collect();
     tables.sort_by(|a, b| {
         b.1.score
             .total_cmp(&a.1.score)
@@ -326,7 +385,9 @@ pub fn slice(
                 for end in [step.from, step.to].into_iter().filter(|&e| !skip(e)) {
                     let why = format!("between {} and {}", schema.sql_name(a), schema.sql_name(b));
                     match between.iter_mut().find(|(t, ..)| *t == end) {
-                        Some((_, _, steps)) if !steps.contains(step) => steps.push(step.clone()),
+                        Some((_, _, steps)) if !steps.iter().any(|s| same_join(s, step)) => {
+                            steps.push(step.clone())
+                        }
                         Some(_) => {}
                         None => between.push((end, why, vec![step.clone()])),
                     }
@@ -380,6 +441,15 @@ pub fn slice(
             .collect();
     }
     out
+}
+
+/// The same join, in either direction.
+fn same_join(a: &JoinStep, b: &JoinStep) -> bool {
+    a == b
+        || (a.from == b.to
+            && a.to == b.from
+            && a.from_cols == b.to_cols
+            && a.to_cols == b.from_cols)
 }
 
 /// `a.x = b.y`, with `AND` for several columns.
@@ -764,5 +834,78 @@ mod tests {
             "app.route (joins only): app.orders.r = app.route.id; app.route.d = app.depot.id"
         ));
         assert!(text.ends_with("app.refund (joins only): app.orders.id = app.refund.o"));
+    }
+
+    fn with_fk(s: SchemaIndex, table: &str, column: &str, to: &str) -> SchemaIndex {
+        let mut info = s.info().clone();
+        info.foreign_keys.push(ForeignKey {
+            name: format!("{table}_{column}_fk"),
+            schema: "app".into(),
+            table: table.into(),
+            columns: vec![column.into()],
+            ref_schema: "app".into(),
+            ref_table: to.into(),
+            ref_columns: vec!["id".into()],
+        });
+        SchemaIndex::new(info, dialect_for(DriverKind::Postgres), None)
+    }
+
+    #[test]
+    fn names_count_more_than_columns_and_foreign_keys_less() {
+        // A word of a table's name beats a column with exactly that name.
+        let s = plain(&[("orders", &["status"]), ("status_log", &["id"])]);
+        let got = slice(&s, &Usage::default(), &KnownValues::new(), "status", 1);
+        assert_eq!(names(&s, &got), ["status_log"]);
+        // A foreign key column is about the table it points to.
+        let s = plain(&[
+            ("contract", &["id"]),
+            ("invoice", &["contract_id"]),
+            ("notes", &["contract_note"]),
+        ]);
+        let s = with_fk(s, "invoice", "contract_id", "contract");
+        let got = slice(&s, &Usage::default(), &KnownValues::new(), "contract", 3);
+        assert_eq!(names(&s, &got), ["contract", "notes", "invoice"]);
+    }
+
+    #[test]
+    fn usage_lifts_a_little_and_adds_nothing() {
+        let s = plain(&[
+            ("orders", &["status"]),
+            ("items", &["status_code"]),
+            ("x", &["y"]),
+        ]);
+        let mut usage = Usage::default();
+        for table in ["items", "x"] {
+            for _ in 0..1000 {
+                usage.record(UsageKind::Table, table_key("app", table));
+            }
+        }
+        let got = slice(&s, &usage, &KnownValues::new(), "status", 8);
+        // Not enough to beat a clearly better fit; a table that doesn't fit stays out.
+        assert_eq!(names(&s, &got), ["orders", "items"]);
+    }
+
+    #[test]
+    fn a_copy_without_the_foreign_keys_still_folds() {
+        let columns: &[&str] = &["id", "customer_id", "iban", "holder"];
+        let s = plain(&[
+            ("customer", &["id"]),
+            ("bank_account", columns),
+            (
+                "bank_account_aud",
+                &["id", "customer_id", "iban", "holder", "rev", "revtype"],
+            ),
+        ]);
+        // Audit copies have no foreign keys, so customer_id counts more there.
+        let s = with_fk(s, "bank_account", "customer_id", "customer");
+        let got = slice(
+            &s,
+            &Usage::default(),
+            &KnownValues::new(),
+            "iban customer",
+            8,
+        );
+        assert_eq!(names(&s, &got), ["customer", "bank_account"]);
+        assert_eq!(got[1].relatives.len(), 1);
     }
 }

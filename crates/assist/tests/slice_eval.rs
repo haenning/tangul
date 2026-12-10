@@ -12,7 +12,10 @@
 //! - `copy <table> as <name> [+ column, …]`: the columns again, without keys
 //! - `audit <suffix>`: an Envers copy of every table so far (`rev`, `revtype`) and `revinfo`
 //!
-//! Questions (`slice_eval/*.questions`): `question => table, table`. A table counts as
+//! Questions (`slice_eval/*.questions`): `question => table, table`.
+//!
+//! Usage (`slice_eval/*.usage`, optional): what the user works with, as learned from
+//! their queries: `table uses days_ago`. A table counts as
 //! found wherever it is in the slice, also as a neighbour or a folded close relative.
 //!
 //! `TANGUL_EVAL_SHOW=<question>` prints what the AI gets for that question (add
@@ -24,7 +27,7 @@ use std::path::{Path, PathBuf};
 use tangul_assist::dialect::dialect_for;
 use tangul_assist::schema::SchemaIndex;
 use tangul_assist::slice::{KnownValues, MAX_TABLES, render, slice};
-use tangul_assist::usage::Usage;
+use tangul_assist::usage::{Usage, UsageKind, UsageStat, table_key};
 use tangul_core::{ColumnMeta, DriverKind, EnumInfo, ForeignKey, SchemaInfo, TableInfo, TableKind};
 
 const SCHEMA: &str = "public";
@@ -250,6 +253,30 @@ fn parse_questions(text: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// Usage relative to a fixed now, so the numbers stay the same.
+fn parse_usage(text: &str, tables: &[String]) -> Usage {
+    const NOW: i64 = 1_800_000_000;
+    let mut usage = Usage::new(NOW);
+    for line in text.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        let t = tokens(line);
+        assert!(t.len() == 3, "table uses days_ago: {line}");
+        assert!(tables.contains(&t[0]), "no table {}", t[0]);
+        let days: i64 = t[2].parse().expect("days_ago");
+        usage.insert(
+            UsageKind::Table,
+            table_key(SCHEMA, &t[0]),
+            UsageStat {
+                count: t[1].parse().expect("uses"),
+                last_used: NOW - days * 86_400,
+            },
+        );
+    }
+    usage
+}
+
 /// Tokens as a rough, stable estimate: four characters each.
 fn tokens_of(text: &str) -> usize {
     text.chars().count().div_ceil(4)
@@ -272,7 +299,10 @@ fn evaluate(name: &str) -> Vec<Row> {
     let info = parse_schema(&read("schema"));
     let names: Vec<String> = info.tables.iter().map(|t| t.name.clone()).collect();
     let schema = SchemaIndex::new(info, dialect_for(DriverKind::Postgres), Some(SCHEMA.into()));
-    let (usage, known) = (Usage::default(), KnownValues::new());
+    let usage = std::fs::read_to_string(dir().join(format!("{name}.usage")))
+        .map(|text| parse_usage(&text, &names))
+        .unwrap_or_default();
+    let known = KnownValues::new();
     parse_questions(&read("questions"))
         .into_iter()
         .map(|(question, needed)| {

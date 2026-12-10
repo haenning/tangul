@@ -76,6 +76,7 @@ Headless frames have no GPU: they show the CPU's part, not how smooth it feels.
 `crates/assist/tests/slice_eval.rs` measures what `schema_slice` hands the AI on two
 schemas (`slice_eval/*.schema`): Chinook, small and clean, and an energy supplier's
 back office with wide tables, words found everywhere and an audit copy of every table.
+An optional `*.usage` stands for what the user works with (tables, uses, days ago).
 For each question (`*.questions`, with the tables a query needs) it records whether
 those tables are in the slice and its tokens (characters / 4). The numbers are kept in
 `slice_eval/baseline.txt`: any change fails the test, so a change to the slice shows
