@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::digest::digest;
+use crate::digest::{digest, digest_some};
 use crate::join_graph::JoinGraph;
 use crate::relatives::close_relatives;
 use crate::schema::SchemaIndex;
@@ -205,12 +205,25 @@ pub fn matches(schema: &SchemaIndex, query: &str, known: &KnownValues) -> Vec<Ma
 /// Matching tables in a slice unless the caller asks for another number.
 pub const MAX_TABLES: usize = 8;
 
+/// Tables with more columns show only their keys and the columns that matched.
+const ALL_COLUMNS_UP_TO: usize = 15;
+
+/// A table's score for a question, why, and its columns that matched.
+#[derive(Debug, Clone, Default)]
+struct Scored {
+    score: f64,
+    why: Vec<String>,
+    columns: Vec<usize>,
+}
+
 /// A table of a slice and why it is in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SliceTable {
     pub table: usize,
     /// What matched, or `joins <table>` for a neighbour.
     pub why: Vec<String>,
+    /// The columns that matched (indexes into the table's columns).
+    pub columns: Vec<usize>,
     /// Its close relatives (audit copies, backups, …) folded into it, each with the
     /// columns it adds.
     pub relatives: Vec<(usize, Vec<String>)>,
@@ -231,52 +244,57 @@ pub fn slice(
     // Per word, each table counts its best hit (its name or one column), weighed by
     // how rare the word is: a word most tables have says little about where data is.
     let tables_count = schema.tables().len().max(1) as f64;
-    let mut scored: HashMap<usize, (f64, Vec<String>)> = HashMap::new();
+    let mut scored: HashMap<usize, Scored> = HashMap::new();
     for term in terms(question) {
-        let mut best: HashMap<usize, (u32, String)> = HashMap::new();
+        let mut best: HashMap<usize, (u32, String, Option<usize>)> = HashMap::new();
         for m in matches(schema, &term, known) {
             best.entry(m.table).or_insert_with(|| {
                 let why = match m.column {
                     Some(c) => format!("{}: {}", schema.columns(m.table)[c].name, m.why),
                     None => m.why.clone(),
                 };
-                (m.score, why)
+                (m.score, why, m.column)
             });
         }
         if best.is_empty() {
             continue;
         }
         let rarity = (1.0 + tables_count / best.len() as f64).ln();
-        for (table, (score, why)) in best {
+        for (table, (score, why, column)) in best {
             let entry = scored.entry(table).or_default();
-            entry.0 += f64::from(score) * rarity;
-            if !entry.1.contains(&why) {
-                entry.1.push(why);
+            entry.score += f64::from(score) * rarity;
+            if !entry.why.contains(&why) {
+                entry.why.push(why);
+            }
+            if let Some(c) = column.filter(|c| !entry.columns.contains(c)) {
+                entry.columns.push(c);
             }
         }
     }
     let relatives = close_relatives(schema);
-    let score_of = |t: usize| scored.get(&t).map_or(0.0, |s| s.0);
-    let mut tables: Vec<(usize, f64, Vec<String>)> = scored
+    let score_of = |t: usize| scored.get(&t).map_or(0.0, |s| s.score);
+    let mut tables: Vec<(usize, Scored)> = scored
         .iter()
-        .filter(|(t, (score, _))| relatives.get(t).is_none_or(|r| *score > score_of(r.of)))
-        .map(|(&table, (score, why))| (table, *score, why.clone()))
+        .filter(|(t, s)| relatives.get(t).is_none_or(|r| s.score > score_of(r.of)))
+        .map(|(&table, s)| (table, s.clone()))
         .collect();
     let used = |ix: usize| {
         let t = schema.table(ix);
         usage.score(UsageKind::Table, &table_key(&t.schema, &t.name))
     };
     tables.sort_by(|a, b| {
-        b.1.total_cmp(&a.1)
+        b.1.score
+            .total_cmp(&a.1.score)
             .then_with(|| used(b.0).total_cmp(&used(a.0)))
             .then_with(|| a.0.cmp(&b.0))
     });
     tables.truncate(max);
     let mut out: Vec<SliceTable> = tables
         .into_iter()
-        .map(|(table, _, why)| SliceTable {
+        .map(|(table, s)| SliceTable {
             table,
-            why,
+            why: s.why,
+            columns: s.columns,
             relatives: Vec::new(),
         })
         .collect();
@@ -301,6 +319,7 @@ pub fn slice(
             .map(|(table, of)| SliceTable {
                 table,
                 why: vec![format!("joins {}", schema.sql_name(of))],
+                columns: Vec::new(),
                 relatives: Vec::new(),
             }),
     );
@@ -320,12 +339,18 @@ pub fn slice(
     out
 }
 
-/// The slice as the AI reads it: each table's digest and why it is in it.
+/// The slice as the AI reads it: each table's digest (of a wide table only its keys
+/// and the columns that matched) and why it is in it.
 pub fn render(schema: &SchemaIndex, tables: &[SliceTable]) -> String {
     tables
         .iter()
         .map(|t| {
-            let mut out = format!("{}\n  why: {}", digest(schema, t.table), t.why.join("; "));
+            let digest = if schema.columns(t.table).len() > ALL_COLUMNS_UP_TO {
+                digest_some(schema, t.table, &t.columns)
+            } else {
+                digest(schema, t.table)
+            };
+            let mut out = format!("{digest}\n  why: {}", t.why.join("; "));
             if !t.relatives.is_empty() {
                 let relatives: Vec<String> = t
                     .relatives
@@ -617,6 +642,22 @@ mod tests {
         assert_eq!(
             got[1].relatives,
             [(1, vec!["rev".to_string(), "revtype".to_string()])]
+        );
+    }
+
+    #[test]
+    fn wide_tables_show_only_keys_and_what_matched() {
+        let wide: Vec<String> = (0..15).map(|i| format!("c{i}")).collect();
+        let mut columns: Vec<&str> = wide.iter().map(String::as_str).collect();
+        let s = plain(&[("narrow", &columns), ("other", &["x"])]);
+        let got = slice(&s, &Usage::default(), &KnownValues::new(), "narrow", 8);
+        assert!(render(&s, &got).contains("c0 text, c1 text"));
+        columns.push("total");
+        let s = plain(&[("wide", &columns)]);
+        let got = slice(&s, &Usage::default(), &KnownValues::new(), "wide total", 8);
+        assert_eq!(
+            render(&s, &got),
+            "app.wide\n  total text, +15 more (describe_table)\n  why: name; total: name"
         );
     }
 }
