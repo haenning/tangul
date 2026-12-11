@@ -20,15 +20,46 @@
 
 use std::fmt;
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::ai_view::Pattern;
 
-/// Every column extension of a database, in the file's order.
+/// Every column extension of a database, in the file's order. A wrong one is left
+/// out and named in `problems`, the others still apply: unlike the AI's rules,
+/// extensions only change what the grid shows, so one mistake needn't fail the file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ColumnExtensions(pub Vec<(String, Extension)>);
+pub struct ColumnExtensions {
+    pub entries: Vec<(String, Extension)>,
+    /// Why entries were left out.
+    pub problems: Vec<String>,
+}
+
+impl ColumnExtensions {
+    /// Whether every entry could be used; else why not.
+    pub fn check(&self) -> Result<(), String> {
+        match self.problems.as_slice() {
+            [] => Ok(()),
+            problems => Err(format!("columns: {}", problems.join("; "))),
+        }
+    }
+}
+
+/// `pattern`'s extension `value`, or why it can't be used.
+fn entry(pattern: &str, value: serde_json::Value) -> Result<Extension, String> {
+    let parsed = Pattern::parse(pattern)?;
+    if parsed.except {
+        return Err(format!(
+            "{pattern:?}: exceptions (!) mean nothing for extensions; the last pattern that \
+             matches a column decides"
+        ));
+    }
+    let extension: Extension =
+        serde_json::from_value(value).map_err(|e| format!("{pattern:?}: {e}"))?;
+    extension.check().map_err(|e| format!("{pattern:?}: {e}"))?;
+    Ok(extension)
+}
 
 /// What one pattern's columns get.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,8 +190,8 @@ impl Template {
 
 impl Serialize for ColumnExtensions {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut map = s.serialize_map(Some(self.0.len()))?;
-        for (pattern, extension) in &self.0 {
+        let mut map = s.serialize_map(Some(self.entries.len()))?;
+        for (pattern, extension) in &self.entries {
             map.serialize_entry(pattern, extension)?;
         }
         map.end()
@@ -168,35 +199,71 @@ impl Serialize for ColumnExtensions {
 }
 
 impl<'de> Deserialize<'de> for ColumnExtensions {
+    /// Never fails on what it reads: what can't be used goes to `problems`.
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct InOrder;
-        impl<'de> Visitor<'de> for InOrder {
-            type Value = ColumnExtensions;
+        d.deserialize_any(InOrder)
+    }
+}
 
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("an object of column patterns and their extensions")
-            }
+const NOT_AN_OBJECT: &str = "must be an object of column patterns and their extensions";
 
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                use serde::de::Error;
-                let mut out = Vec::new();
-                while let Some((pattern, extension)) = map.next_entry::<String, Extension>()? {
-                    let parsed = Pattern::parse(&pattern).map_err(A::Error::custom)?;
-                    if parsed.except {
-                        return Err(A::Error::custom(format!(
-                            "{pattern:?}: exceptions (!) mean nothing for extensions; the last \
-                             pattern that matches a column decides"
-                        )));
-                    }
-                    extension
-                        .check()
-                        .map_err(|e| A::Error::custom(format!("{pattern:?}: {e}")))?;
-                    out.push((pattern, extension));
-                }
-                Ok(ColumnExtensions(out))
+/// Reads `columns` entry by entry, in the file's order.
+struct InOrder;
+
+impl InOrder {
+    fn not_an_object<E>(self) -> Result<ColumnExtensions, E> {
+        Ok(ColumnExtensions {
+            entries: Vec::new(),
+            problems: vec![NOT_AN_OBJECT.into()],
+        })
+    }
+}
+
+impl<'de> Visitor<'de> for InOrder {
+    type Value = ColumnExtensions;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(NOT_AN_OBJECT)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut out = ColumnExtensions::default();
+        while let Some((pattern, value)) = map.next_entry::<String, serde_json::Value>()? {
+            match entry(&pattern, value) {
+                Ok(extension) => out.entries.push((pattern, extension)),
+                Err(problem) => out.problems.push(problem),
             }
         }
-        d.deserialize_map(InOrder)
+        Ok(out)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        self.not_an_object()
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        self.not_an_object()
     }
 }
 
@@ -204,8 +271,8 @@ impl<'de> Deserialize<'de> for ColumnExtensions {
 mod tests {
     use super::*;
 
-    fn parse(json: &str) -> Result<ColumnExtensions, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+    fn parse(json: &str) -> ColumnExtensions {
+        serde_json::from_str(json).unwrap()
     }
 
     #[test]
@@ -241,15 +308,23 @@ mod tests {
         let got = parse(
             r#"{"public.users.id": {"extend": "https://a/{value}"},
                 "..kwh": {"extend": "{value} kWh", "show": true}}"#,
-        )
-        .unwrap();
-        assert_eq!(got.0.len(), 2);
-        assert_eq!(got.0[0].0, "public.users.id");
-        assert!(!got.0[0].1.show, "show defaults to false");
-        assert_eq!(got.0[1].1.template().0[1], Part::Text(" kWh".into()));
+        );
+        assert_eq!(got.check(), Ok(()));
+        assert_eq!(got.entries.len(), 2);
+        assert_eq!(got.entries[0].0, "public.users.id");
+        assert!(!got.entries[0].1.show, "show defaults to false");
+        assert_eq!(got.entries[1].1.template().0[1], Part::Text(" kWh".into()));
         let back = serde_json::to_string(&got).unwrap();
         assert!(back.starts_with(r#"{"public.users.id":"#), "{back}");
+        // The file's order, not the keys' (the last match decides).
+        let got = parse(
+            r#"{"z..id": {"extend": "https://a/{value}"}, "a..id": {"extend": "https://b/{value}"}}"#,
+        );
+        assert_eq!(got.entries[0].0, "z..id");
+    }
 
+    #[test]
+    fn wrong_entries_are_left_out_and_named() {
         for (bad, why) in [
             (r#"{"id": {"extend": "https://a/{value}"}}"#, "no dot"),
             (
@@ -269,9 +344,25 @@ mod tests {
                 "unknown field",
             ),
             (r#"{"..id": "https://a/{value}"}"#, "invalid type"),
+            (r#"["..id"]"#, NOT_AN_OBJECT),
+            (r#""..id""#, NOT_AN_OBJECT),
+            ("null", NOT_AN_OBJECT),
+            ("1", NOT_AN_OBJECT),
+            ("-1", NOT_AN_OBJECT),
+            ("1.5", NOT_AN_OBJECT),
+            ("true", NOT_AN_OBJECT),
         ] {
-            let e = parse(bad).unwrap_err();
-            assert!(e.contains(why), "{bad}: {e}");
+            let got = parse(bad);
+            assert!(got.entries.is_empty(), "{bad}");
+            let e = got.check().unwrap_err();
+            assert!(e.starts_with("columns: ") && e.contains(why), "{bad}: {e}");
         }
+        // The right ones still apply.
+        let got = parse(
+            r#"{"..id": {"extend": "https://a/{x}"}, "..ref": {"extend": "https://a/{value}"}}"#,
+        );
+        assert_eq!(got.entries.len(), 1);
+        assert_eq!(got.entries[0].0, "..ref");
+        assert_eq!(got.problems.len(), 1);
     }
 }

@@ -178,5 +178,5 @@ admin page for an id:
 - Only what the grid shows changes: copying, filters, sorting, the value viewer and
   exports keep the value. A column gets an extension only where it is clearly that
   table column (as typed, renamed or through `*`; not computed, not in a `UNION`).
-- A mistake here makes the whole file fail, like one under `ai` (AI tools then see
-  no rows); the file's tab says what is wrong.
+- A wrong entry is left out and the others still apply; it doesn't affect what AI
+  tools see. The file's tab says what is wrong. (Broken JSON fails the whole file.)

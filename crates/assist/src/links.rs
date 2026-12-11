@@ -98,11 +98,11 @@ pub fn result_extensions(
     facts: &[Option<ColumnFacts>],
     sql: &str,
 ) -> Vec<Option<ColumnExtension>> {
-    if extensions.0.is_empty() || crate::columns::combines_selects(sql) {
+    if extensions.entries.is_empty() || crate::columns::combines_selects(sql) {
         return vec![None; facts.len()];
     }
     let rules: Vec<(Pattern, ColumnExtension)> = extensions
-        .0
+        .entries
         .iter()
         .filter_map(|(pattern, extension)| {
             Some((

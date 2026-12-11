@@ -33,7 +33,8 @@ pub fn load(config_dir: Option<&Path>, id: &str) -> (DatabaseSettings, Option<St
         }
         Err(e) => return (closed(), Some(format!("{}: {e}", file.display()))),
     };
-    match parse(&text) {
+    // Wrong column extensions are left out, not a reason to close AI tools.
+    match crate::upgrade::parse(&text).and_then(read) {
         Ok(settings) => (settings, None),
         Err(e) => (closed(), Some(format!("{}: {e}", file.display()))),
     }
@@ -83,6 +84,14 @@ pub fn parse(text: &str) -> Result<DatabaseSettings, String> {
 
 /// The settings in a file's `value`, as [`parse`].
 pub fn parse_value(value: Value) -> Result<DatabaseSettings, String> {
+    let settings = read(value)?;
+    settings.columns.check()?;
+    Ok(settings)
+}
+
+/// The settings in `value` as they apply: wrong column extensions left out (they
+/// only change what the grid shows); anything else that is wrong fails.
+fn read(value: Value) -> Result<DatabaseSettings, String> {
     let version = crate::upgrade::version(&value)?;
     if let Some(newer) = crate::upgrade::newer(version.as_ref(), crate::migrations::DATABASE) {
         return Err(newer);
@@ -124,6 +133,34 @@ mod tests {
             load(Some(&d), "db1").0.ai.content_blocking.hide,
             ["..ssn"],
             "kept"
+        );
+
+        // A wrong column extension is left out; the rules still apply.
+        std::fs::write(
+            &file,
+            r#"{"ai": {"content_blocking": {"hide": ["..ssn"]}},
+                "columns": {"..id": {"extend": "https://a/{id}"},
+                            "..ref": {"extend": "https://a/{value}"}}}"#,
+        )
+        .unwrap();
+        let (settings, problem) = load(Some(&d), "db1");
+        assert_eq!(problem, None);
+        assert_eq!(settings.ai.content_blocking.hide, ["..ssn"]);
+        assert_eq!(settings.columns.entries.len(), 1);
+        let e = parse(&std::fs::read_to_string(&file).unwrap()).unwrap_err();
+        assert!(
+            e.contains("unknown variable {id}"),
+            "the file's tab says so: {e}"
+        );
+        // A mistake under `ai` still closes everything.
+        std::fs::write(
+            &file,
+            r#"{"ai": {"content_blocking": {"hide": ["ssn"]}}, "columns": {}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load(Some(&d), "db1").0.ai.content_blocking,
+            AiColumns::closed()
         );
 
         std::fs::write(&file, "{ broken").unwrap();
