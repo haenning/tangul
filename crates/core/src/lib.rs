@@ -3,6 +3,7 @@
 pub mod ai_view;
 pub mod board;
 pub mod chart;
+pub mod extend;
 pub mod llm;
 pub mod pinned;
 mod profile;

@@ -73,6 +73,7 @@ use tangul_assist::{
     edit::row_edit,
     guard,
     lexer::fingerprint,
+    links::result_extensions,
     related::{rank_links, related_links},
     schema::SchemaIndex,
     suggest::{QuerySuggestion, one_line, suggest_for_table},

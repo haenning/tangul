@@ -304,6 +304,16 @@ impl QueryTab {
             .update(cx, |r, cx| r.set_row_actions(links, edit, facts, cx));
     }
 
+    /// See [`ResultView::set_extensions`].
+    pub fn set_extensions(
+        &mut self,
+        extensions: Vec<Option<tangul_assist::links::ColumnExtension>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.results
+            .update(cx, |r, cx| r.set_extensions(extensions, cx));
+    }
+
     /// Rows returned by the last result set, or affected by the last statement.
     pub fn row_count(&self, cx: &App) -> Option<u64> {
         self.results.read(cx).row_count(cx)
