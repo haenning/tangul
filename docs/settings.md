@@ -180,8 +180,8 @@ admin page for an id:
   false` and no scheme of its own the extension may do nothing; the file's tab
   marks that as a warning.
 - Without an extension a value is a link when the whole of it is an `http(s)://`
-  address, a `mailto:` or a `tel:` link; no other scheme, as values come from the
-  database.
+  address, a `mailto:` or a `tel:` link, or an e-mail address (opened with
+  `mailto:`); no other scheme, as values come from the database.
 - Only what the grid shows changes: copying, filters, sorting, the value viewer and
   exports keep the value. A column gets an extension only where it is clearly that
   table column (as typed, renamed or through `*`; not computed, not in a `UNION`).

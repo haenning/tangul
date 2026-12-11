@@ -12,14 +12,47 @@ use crate::json::{Kind, Node, Problem};
 const MAX_URL: usize = 4096;
 
 /// `text` as a link to open: the whole of it (spaces around aside) is one
-/// `http://` or `https://` address with a host, a `mailto:` or a `tel:` link, and
-/// nothing else. Other schemes (`file:`, `smb:`, `javascript:`, an app's own)
-/// never are: values come from the database, and those start programs.
-pub fn value_link(text: &str) -> Option<&str> {
+/// `http://` or `https://` address with a host, a `mailto:` or a `tel:` link, or an
+/// e-mail address (linked with `mailto:`), and nothing else. Other schemes
+/// (`file:`, `smb:`, `javascript:`, an app's own) never are: values come from the
+/// database, and those start programs.
+pub fn value_link(text: &str) -> Option<String> {
     let url = text.trim();
     if url.len() > MAX_URL || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
+    if is_email(url) {
+        return Some(format!("mailto:{url}"));
+    }
+    link_with_scheme(url).map(str::to_string)
+}
+
+/// `text` is a plain e-mail address: a local part of letters, digits and `._%+-`,
+/// one `@`, and a domain of at least two labels (letters, digits, `-`), the last
+/// one letters only. Nothing that could add a query to the `mailto:` link.
+fn is_email(text: &str) -> bool {
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let labels: Vec<&str> = domain.split('.').collect();
+    !local.is_empty()
+        && local
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._%+-".contains(c))
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && labels
+            .last()
+            .is_some_and(|tld| tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()))
+}
+
+/// `url` (trimmed, no spaces) as one of the schemes a value may link with.
+fn link_with_scheme(url: &str) -> Option<&str> {
     let after = |scheme: &str| {
         url.get(..scheme.len())
             .filter(|s| s.eq_ignore_ascii_case(scheme))
@@ -82,7 +115,7 @@ impl ColumnExtension {
     pub fn apply(&self, value: &str) -> Cell {
         let link = match self.template.scheme() {
             Some(_) => Some(self.template.render(value, encode)),
-            None => value_link(&self.template.render(value, str::to_string)).map(str::to_string),
+            None => value_link(&self.template.render(value, str::to_string)),
         };
         Cell {
             shown: self
@@ -100,7 +133,7 @@ pub fn cell(value: &str, extension: Option<&ColumnExtension>) -> Cell {
         Some(extension) => extension.apply(value),
         None => Cell {
             shown: None,
-            link: value_link(value).map(str::to_string),
+            link: value_link(value),
         },
     }
 }
@@ -180,7 +213,17 @@ mod tests {
             "tel:+49-30-1234567",
             "tel:(030)1234",
         ] {
-            assert_eq!(value_link(ok), Some(ok.trim()), "{ok}");
+            assert_eq!(value_link(ok).as_deref(), Some(ok.trim()), "{ok}");
+        }
+        for (mail, to) in [
+            ("anna@example.com", "mailto:anna@example.com"),
+            (
+                " a.b+c_d-1%x@mail.example.co.uk ",
+                "mailto:a.b+c_d-1%x@mail.example.co.uk",
+            ),
+            ("A@Ex-ample.DE", "mailto:A@Ex-ample.DE"),
+        ] {
+            assert_eq!(value_link(mail).as_deref(), Some(to), "{mail}");
         }
         for no in [
             "file:///etc/passwd",
@@ -192,7 +235,23 @@ mod tests {
             "tel:",
             "tel:+49 30 1234",
             "tel:call-me",
-            "anna@example.com",
+            "anna@localhost",
+            "@example.com",
+            "anna@@example.com",
+            "a@b@example.com",
+            "anna@example",
+            "anna@example.c",
+            "anna@example.c0m",
+            "anna@.example.com",
+            "anna@example..com",
+            "anna@-example.com",
+            "anna@example-.com",
+            "anna?cc=eve@example.com",
+            "anna&x@example.com",
+            "an na@example.com",
+            "anna@exa_mple.com",
+            "anna@exam\nple.com",
+            "anna@example.com, bob@example.com",
             "https://",
             "https:///path",
             "http://user@/x",
