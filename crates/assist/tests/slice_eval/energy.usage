@@ -1,0 +1,11 @@
+# A back-office analyst: contracts, customers and billing every day, meter data
+# weekly, an old backup twice, half a year ago.
+contract 400 1
+customer 300 1
+invoice 250 2
+payment 90 4
+meter_reading 120 6
+delivery_point 50 6
+tariff 60 9
+complaint 20 30
+contract_bak_2023 2 180

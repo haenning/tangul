@@ -5585,3 +5585,55 @@ fn board_scroll_performance(cx: &mut TestAppContext) {
     crate::perf::record(false);
     eprintln!("appended to {}", path.display());
 }
+
+#[gpui_kit::test]
+fn cells_with_links_open_them_from_their_button(cx: &mut TestAppContext) {
+    use tangul_assist::columns::ColumnFacts;
+    use tangul_assist::links::result_extensions;
+    let (handle, workspace) = open(cx);
+    let tab = tab_with_rows(
+        handle,
+        &workspace,
+        &[[Some("7"), Some("https://example.com/doc")]],
+        cx,
+    );
+    // `id` links to an admin page, its value shown as it is.
+    let extensions: tangul_core::extend::ColumnExtensions =
+        serde_json::from_str(r#"{"..id": {"extend": "https://admin.example.com/u/{value}"}}"#)
+            .unwrap();
+    let facts = vec![
+        Some(ColumnFacts {
+            schema: "public".into(),
+            table: "t".into(),
+            column: "id".into(),
+            ..Default::default()
+        }),
+        None,
+    ];
+    cx.update(|cx| {
+        tab.update(cx, |t, cx| {
+            t.set_extensions(
+                result_extensions(&extensions, &facts, "select id, doc from t"),
+                cx,
+            )
+        })
+    });
+    for (col, url) in [
+        (1usize, "https://example.com/doc"),
+        (0, "https://admin.example.com/u/7"),
+    ] {
+        // Marked: the button is drawn over the mark and takes the click.
+        step(handle, cx, |window, cx| window.click(("cell", col), cx));
+        step(handle, cx, |window, cx| window.hover(("cell", col), cx));
+        step(handle, cx, |window, cx| {
+            window.click(("open-link", col), cx)
+        });
+        assert_eq!(cx.opened_url().as_deref(), Some(url));
+    }
+    // Only the hovered cell shows its button.
+    step(handle, cx, |window, cx| window.hover(("cell", 1usize), cx));
+    step(handle, cx, |window, _| {
+        assert!(window.try_find(("open-link", 0usize)).is_none());
+        assert!(window.try_find(("open-link", 1usize)).is_some());
+    });
+}

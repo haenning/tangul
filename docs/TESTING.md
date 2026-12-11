@@ -17,6 +17,7 @@ what `main` became.
 | Unit | next to the code (`#[cfg(test)]`) | logic without I/O: the SQL guard, dialects, the AI's view of rows, boards, settings |
 | Live database | `crates/engine/tests/live.rs` | the real engine against real Postgres, MySQL and an SSH bastion: read-only mode, time limits, what readers may run |
 | Engine without a server | `crates/engine/tests/local.rs` | the engine and its gate on SQLite |
+| AI schema slice | `crates/assist/tests/slice_eval.rs` | for fixed schemas and questions, whether `schema_slice` finds the tables a query needs and how many tokens it costs; numbers in `slice_eval/baseline.txt` |
 | AI tools | `crates/ai/tests/` | every tool through the registry, as a model calls it, on hand-built schemas and real SQLite files |
 | Model providers | `crates/llm/tests/` | each provider's requests and recorded streams, over HTTP |
 | Headless UI | `crates/app/src/workspace/ui_tests.rs` | the real workspace in a window without a screen, driven by clicks and keys |
@@ -69,6 +70,22 @@ only when asked:
   run in CI.
 
 Headless frames have no GPU: they show the CPU's part, not how smooth it feels.
+
+## The AI's schema slice
+
+`crates/assist/tests/slice_eval.rs` measures what `schema_slice` hands the AI on two
+schemas (`slice_eval/*.schema`): Chinook, small and clean, and an energy supplier's
+back office with wide tables, words found everywhere and an audit copy of every table.
+An optional `*.usage` stands for what the user works with (tables, uses, days ago).
+For each question (`*.questions`, with the tables a query needs) it records whether
+those tables are in the slice and its tokens (characters / 4). The numbers are kept in
+`slice_eval/baseline.txt`: any change fails the test, so a change to the slice shows
+its effect in the diff of that file.
+
+```sh
+TANGUL_EVAL_UPDATE=1 cargo test -p tangul-assist --test slice_eval   # record new numbers
+TANGUL_EVAL_SHOW="contracts per tariff" cargo test -p tangul-assist --test slice_eval -- --nocapture
+```
 
 ## Live database tests
 

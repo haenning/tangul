@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct DatabaseSettings {
     pub ai: DatabaseAi,
+    /// What the grid shows or links to for columns' values ([`crate::extend`]).
+    pub columns: crate::extend::ColumnExtensions,
 }
 
 /// What AI tools may do with this database. Unknown keys here and in

@@ -1,0 +1,13 @@
+# question => the tables a query for it needs
+revenue per country => Invoice
+best selling artists => Artist, Album, Track, InvoiceLine
+tracks per genre => Track, Genre
+which customers does each employee support => Customer, Employee
+longest tracks => Track
+playlists with the most tracks => Playlist, PlaylistTrack
+albums of an artist => Album, Artist
+invoice lines of a customer => InvoiceLine, Invoice, Customer
+media type of the songs => MediaType, Track
+who reports to whom => Employee
+customers by city => Customer
+total sales per year => Invoice

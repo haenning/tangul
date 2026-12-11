@@ -16,6 +16,7 @@ use crate::schema::SchemaIndex;
 /// What the schema says about a result column that is a plain table column.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ColumnFacts {
+    pub schema: String,
     /// Short table name.
     pub table: String,
     pub column: String,
@@ -252,6 +253,33 @@ pub fn column_facts(
         .collect()
 }
 
+/// Whether the last statement of `sql` combines several SELECTs (`UNION`,
+/// `INTERSECT`, `EXCEPT`): its columns then come from more than one place each.
+pub fn combines_selects(sql: &str) -> bool {
+    let Some(stmt) = statements(sql)
+        .into_iter()
+        .map(|(s, e)| &sql[s..e])
+        .rfind(|s| !s.trim().is_empty())
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    tokenize(stmt)
+        .into_iter()
+        .filter(|t| !t.is_trivia())
+        .any(|t| {
+            if t.is_punct(stmt, '(') {
+                depth += 1;
+            } else if t.is_punct(stmt, ')') {
+                depth = depth.saturating_sub(1);
+            }
+            depth == 0
+                && ["union", "intersect", "except"]
+                    .iter()
+                    .any(|w| t.is_word(stmt, w))
+        })
+}
+
 fn facts_for(schema: &SchemaIndex, table: usize, name: &str) -> Option<ColumnFacts> {
     let col = schema
         .columns(table)
@@ -303,6 +331,7 @@ fn facts_for(schema: &SchemaIndex, table: usize, name: &str) -> Option<ColumnFac
         unique = composite.map_or(Unique::No, Unique::With);
     }
     Some(ColumnFacts {
+        schema: t.schema.clone(),
         table: t.name.clone(),
         column: col.name.clone(),
         data_type: col.data_type.clone(),
@@ -686,5 +715,22 @@ mod tests {
             ["orders.id", "orders.total"]
         );
         assert_eq!(origins("", &["x"]), ["-"]);
+    }
+
+    #[test]
+    fn selects_combined() {
+        assert!(combines_selects(
+            "select id from a union all select id from b"
+        ));
+        assert!(combines_selects("select 1; select 1 except select 2"));
+        assert!(!combines_selects(
+            "select 1 union select 2; select id from a"
+        ));
+        assert!(!combines_selects(
+            "with x as (select 1 union select 2) select * from x where id in (select 1 \
+             intersect select 1)"
+        ));
+        assert!(!combines_selects("select 'union' from a"));
+        assert!(!combines_selects(""));
     }
 }

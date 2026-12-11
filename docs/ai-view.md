@@ -109,7 +109,9 @@ statement without it, as you.
 - A settings file that can't be read hides everything until fixed; the file tab
   says what's wrong.
 - Value profiles skip redacted and hidden columns; the AI's table descriptions mark
-  them.
+  them. So do the most common values Postgres keeps in its statistics (`pg_stats`),
+  which help the AI find a column by a value in it: read as the AI's database user,
+  only where values may be read, kept in memory.
 - Not yet: partial masking ([#196](https://github.com/haenning/tangul/issues/196)),
   blocking user-defined functions
   ([#194](https://github.com/haenning/tangul/issues/194)), a settings screen.

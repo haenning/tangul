@@ -290,7 +290,7 @@ async fn a_client_lists_and_calls_the_tools() {
             .iter()
             .find(|t| t["name"] == "describe_table")
             .unwrap();
-        assert_eq!(describe["inputSchema"]["required"], json!(["table"]));
+        assert!(describe["inputSchema"]["properties"]["tables"].is_object());
 
         assert_eq!(
             call(addr, &headers, "describe_table", json!({"table": "users"})),

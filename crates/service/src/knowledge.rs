@@ -40,6 +40,10 @@ struct Pool {
     /// Value profiles by database user and column, with when they were taken. Only
     /// filled where the user allowed the assistant to read values.
     profiles: HashMap<(String, ColumnRef), (ColumnProfile, Instant)>,
+    /// The most common values the server's statistics keep, by database user, with
+    /// when they were read (also when none came back). Only filled where the user
+    /// allowed the assistant to read values; in memory only, never on disk.
+    common_values: HashMap<String, (HashMap<ColumnRef, Vec<String>>, Instant)>,
     /// The editor's quick looks at text columns (frequent values among a few
     /// hundred rows) by database user and column, with when they were taken. Kept
     /// apart from the profiles: the AI never reads them.
@@ -95,6 +99,7 @@ impl Knowledge {
         self.write(|p| {
             p.users.remove(user);
             p.profiles.retain(|(u, _), _| u != user);
+            p.common_values.remove(user);
             p.quick_values.retain(|(u, _), _| u != user);
         });
     }
@@ -142,19 +147,45 @@ impl Knowledge {
         });
     }
 
-    /// The most frequent values of `user`'s columns with a fresh profile.
+    /// Whether the server's common values were read for `user` within
+    /// [`PROFILE_TTL`] (also when there were none).
+    pub fn has_common_values(&self, user: &str) -> bool {
+        self.read(|p| {
+            p.common_values
+                .get(user)
+                .is_some_and(|(_, at)| at.elapsed() < PROFILE_TTL)
+        })
+    }
+
+    pub fn set_common_values(&self, user: &str, values: HashMap<ColumnRef, Vec<String>>) {
+        self.write(|p| {
+            p.common_values
+                .insert(user.to_string(), (values, Instant::now()))
+        });
+    }
+
+    /// The most frequent values of `user`'s columns: of fresh profiles, else of the
+    /// server's statistics while fresh.
     pub fn known_values(&self, user: &str) -> HashMap<ColumnRef, Vec<String>> {
         self.read(|p| {
-            p.profiles
-                .iter()
-                .filter(|((u, _), (_, at))| u == user && at.elapsed() < PROFILE_TTL)
-                .map(|((_, c), (profile, _))| {
-                    (
-                        c.clone(),
-                        profile.top.iter().map(|(v, _)| v.clone()).collect(),
-                    )
-                })
-                .collect()
+            let mut out: HashMap<ColumnRef, Vec<String>> = p
+                .common_values
+                .get(user)
+                .filter(|(_, at)| at.elapsed() < PROFILE_TTL)
+                .map(|(values, _)| values.clone())
+                .unwrap_or_default();
+            out.extend(
+                p.profiles
+                    .iter()
+                    .filter(|((u, _), (_, at))| u == user && at.elapsed() < PROFILE_TTL)
+                    .map(|((_, c), (profile, _))| {
+                        (
+                            c.clone(),
+                            profile.top.iter().map(|(v, _)| v.clone()).collect(),
+                        )
+                    }),
+            );
+            out
         })
     }
 
@@ -380,6 +411,37 @@ mod tests {
         assert!(k.known_values("u2").is_empty());
         k.forget_user("u1");
         assert_eq!(k.profile("u1", &col), None);
+    }
+
+    #[test]
+    fn common_values_per_user_under_the_profiles() {
+        let k = Knowledge::default();
+        let col = |c: &str| ("app".to_string(), "orders".to_string(), c.to_string());
+        assert!(!k.has_common_values("u1"));
+        k.set_common_values(
+            "u1",
+            HashMap::from([
+                (col("status"), vec!["stats".to_string()]),
+                (col("kind"), vec!["a".to_string()]),
+            ]),
+        );
+        assert!(k.has_common_values("u1"));
+        assert!(!k.has_common_values("u2"));
+        assert!(k.known_values("u2").is_empty());
+        // A profile of the column wins.
+        let profile = ColumnProfile {
+            top: vec![("paid".into(), 2)],
+            ..Default::default()
+        };
+        k.set_profile("u1", col("status"), profile);
+        let known = k.known_values("u1");
+        assert_eq!(known[&col("status")], ["paid"]);
+        assert_eq!(known[&col("kind")], ["a"]);
+        // None came back: still read, so not asked again.
+        k.set_common_values("u2", HashMap::new());
+        assert!(k.has_common_values("u2"));
+        k.forget_user("u1");
+        assert!(!k.has_common_values("u1"));
     }
 
     #[test]

@@ -3565,7 +3565,7 @@ limitations under the License.
 
 Used by:
 
-- [ecdsa 0.17.0](https://github.com/RustCrypto/signatures)
+- [ecdsa 0.17.1](https://github.com/RustCrypto/signatures)
 - [ed25519 3.0.0](https://github.com/RustCrypto/signatures)
 - [rfc6979 0.6.0](https://github.com/RustCrypto/signatures)
 
@@ -5303,7 +5303,7 @@ Used by:
 - [fastrand 2.5.0](https://github.com/smol-rs/fastrand)
 - [flate2 1.1.10](https://github.com/rust-lang/flate2-rs)
 - [fnv 1.0.7](https://github.com/servo/rust-fnv)
-- [form_urlencoded 1.2.2](https://github.com/servo/rust-url)
+- [form_urlencoded 1.2.3](https://github.com/servo/rust-url)
 - [futf 0.1.5](https://github.com/servo/futf)
 - [futures-lite 2.6.1](https://github.com/smol-rs/futures-lite)
 - [gimli 0.32.3](https://github.com/gimli-rs/gimli)
@@ -5390,7 +5390,7 @@ Used by:
 - [unicode-segmentation 1.13.3](https://github.com/unicode-rs/unicode-segmentation)
 - [unicode-vo 0.1.0](https://github.com/RazrFalcon/unicode-vo)
 - [unicode-width 0.2.2](https://github.com/unicode-rs/unicode-width)
-- [url 2.5.8](https://github.com/servo/rust-url)
+- [url 2.5.9](https://github.com/servo/rust-url)
 - [uuid 1.26.1](https://github.com/uuid-rs/uuid)
 - [waker-fn 1.2.0](https://github.com/smol-rs/waker-fn)
 - [xml5ever 0.18.1](https://github.com/servo/html5ever)
@@ -6473,7 +6473,7 @@ Used by:
 - [der 0.8.2](https://github.com/RustCrypto/formats)
 - [digest 0.10.7](https://github.com/RustCrypto/traits)
 - [digest 0.11.3](https://github.com/RustCrypto/traits)
-- [elliptic-curve 0.14.1](https://github.com/RustCrypto/traits)
+- [elliptic-curve 0.14.3](https://github.com/RustCrypto/traits)
 - [ghash 0.6.0](https://github.com/RustCrypto/universal-hashes)
 - [hex-literal 1.1.0](https://github.com/RustCrypto/utils)
 - [hmac 0.13.0](https://github.com/RustCrypto/MACs)
@@ -6485,7 +6485,7 @@ Used by:
 - [module-lattice 0.2.3](https://github.com/RustCrypto/KEMs)
 - [p256 0.14.0](https://github.com/RustCrypto/elliptic-curves)
 - [p384 0.14.0](https://github.com/RustCrypto/elliptic-curves)
-- [p521 0.14.0](https://github.com/RustCrypto/elliptic-curves)
+- [p521 0.14.1](https://github.com/RustCrypto/elliptic-curves)
 - [pbkdf2 0.13.0](https://github.com/RustCrypto/password-hashes)
 - [pem-rfc7468 1.0.0](https://github.com/RustCrypto/formats)
 - [pkcs1 0.8.0-rc.4](https://github.com/RustCrypto/formats)
@@ -8955,7 +8955,7 @@ Used by:
 - [pathfinder_geometry 0.5.1](https://github.com/servo/pathfinder)
 - [pathfinder_simd 0.5.6](https://github.com/servo/pathfinder)
 - [pin-project-internal 1.1.13](https://github.com/taiki-e/pin-project)
-- [pin-project-lite 0.2.17](https://github.com/taiki-e/pin-project-lite)
+- [pin-project-lite 0.2.19](https://github.com/taiki-e/pin-project-lite)
 - [pin-project 1.1.13](https://github.com/taiki-e/pin-project)
 - [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2)
 - [profiling-procmacros 1.0.18](https://github.com/aclysma/profiling)
@@ -8977,11 +8977,11 @@ Used by:
 - [ryu 1.0.23](https://github.com/dtolnay/ryu)
 - [semver 1.0.28](https://github.com/dtolnay/semver)
 - [serde-saphyr 1.3.0](https://github.com/bourumir-wyngs/serde-saphyr)
-- [serde 1.0.229](https://github.com/serde-rs/serde)
-- [serde_core 1.0.229](https://github.com/serde-rs/serde)
-- [serde_derive 1.0.229](https://github.com/serde-rs/serde)
+- [serde 1.0.230](https://github.com/serde-rs/serde)
+- [serde_core 1.0.230](https://github.com/serde-rs/serde)
+- [serde_derive 1.0.230](https://github.com/serde-rs/serde)
 - [serde_derive_internals 0.30.0](https://github.com/serde-rs/serde)
-- [serde_json 1.0.151](https://github.com/serde-rs/json)
+- [serde_json 1.0.157](https://github.com/serde-rs/json)
 - [serde_repr 0.1.21](https://github.com/dtolnay/serde-repr)
 - [serde_urlencoded 0.7.1](https://github.com/nox/serde_urlencoded)
 - [simdutf8 0.1.5](https://github.com/rusticstuff/simdutf8)
@@ -9999,11 +9999,12 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Used by:
 
-- [curve25519-dalek 5.0.0](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
+- [curve25519-dalek 5.1.0](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
 
 ```
 Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved.
 Copyright (c) 2016-2021 Henry de Valence. All rights reserved.
+Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are

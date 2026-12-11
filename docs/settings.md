@@ -148,10 +148,42 @@ compared (B) cells and `NULL` look; a key left out is derived from the theme's c
       "hide": [],
       "block_queries": []
     }
-  }
+  },
+  "columns": {}
 }
 ```
 
-What AI tools see of this database's rows; see [What the AI sees of your
+`ai`: what AI tools see of this database's rows; see [What the AI sees of your
 rows](ai-view.md). Keys under `ai` it doesn't know, or a newer `"version"`, make
 the file fail, and then AI tools see no rows, so a typo never leaves data open.
+
+`columns`: extensions of columns' values in the results grid, e.g. a link to an
+admin page for an id:
+
+```
+"columns": {
+  "public.users.id": { "extend": "https://admin.example.com/users/{value}" },
+  "..energy_kwh": { "extend": "{value} kWh", "show": true }
+}
+```
+
+- Keys are column patterns as in content blocking (`schema.table.column`, an empty
+  part any name, `*` within a part, case ignored), without `!`. Where several match
+  a column, the last one decides.
+- `extend`: a text with `{value}` (the only variable so far; `{{` and `}}` are
+  braces). In a link the value is percent-encoded.
+- `show` (default `false`) only decides what the cell shows: the value, or with
+  `true` the extended text. Whether it is a link doesn't depend on it.
+- The cell links to the extended text when it starts with a scheme of its own
+  (`https://`, `mailto:`, `tel:`, an app's like `slack://`: you wrote it, so any);
+  else when the extended text is a link a value could be (below). With `show:
+  false` and no scheme of its own the extension may do nothing; the file's tab
+  marks that as a warning.
+- Without an extension a value is a link when the whole of it is an `http(s)://`
+  address, a `mailto:` or a `tel:` link, or an e-mail address (opened with
+  `mailto:`); no other scheme, as values come from the database.
+- Only what the grid shows changes: copying, filters, sorting, the value viewer and
+  exports keep the value. A column gets an extension only where it is clearly that
+  table column (as typed, renamed or through `*`; not computed, not in a `UNION`).
+- A wrong entry is left out and the others still apply; it doesn't affect what AI
+  tools see. The file's tab says what is wrong. (Broken JSON fails the whole file.)

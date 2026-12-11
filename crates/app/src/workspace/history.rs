@@ -171,7 +171,14 @@ impl Workspace {
                     }
                     let edit = row_edit(&run.sql, &columns, &schema);
                     let facts = column_facts(&run.sql, &columns, &schema);
-                    tab.update(cx, |t, cx| t.set_row_actions(links, edit, facts, cx));
+                    // The database's column extensions, as its settings file says now.
+                    let dir = self.data.profiles.dir();
+                    let settings = tangul_data::database_settings::load(dir, &db_id).0;
+                    let extensions = result_extensions(&settings.columns, &facts, &run.sql);
+                    tab.update(cx, |t, cx| {
+                        t.set_row_actions(links, edit, facts, cx);
+                        t.set_extensions(extensions, cx);
+                    });
                 }
             }
             let runs = self.data.local.runs(&db_id, &fp);

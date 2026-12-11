@@ -122,6 +122,12 @@ impl Registry {
         }
     }
 
+    /// Only the tools given (tests).
+    #[cfg(test)]
+    pub(crate) fn of(tools: Vec<Box<dyn Tool>>) -> Self {
+        Self { tools }
+    }
+
     /// Every tool, whatever a context allows.
     pub fn specs(&self) -> Vec<ToolSpec> {
         self.specs_where(|_| true)

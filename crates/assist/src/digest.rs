@@ -11,6 +11,17 @@ const ENUM_VALUES: usize = 12;
 /// e.g. `id bigint pk, user_id integer → app.users.id, status app.order_status
 /// {open, paid}, ordered date "Day the order was placed"`, then its checks.
 pub fn digest(schema: &SchemaIndex, table: usize) -> String {
+    digest_of(schema, table, None)
+}
+
+/// [`digest`] with only some columns: the keys (primary and foreign), the columns
+/// `also` names (indexes into the table's columns), and how many more there are.
+/// Without checks, which may name the others.
+pub fn digest_some(schema: &SchemaIndex, table: usize, also: &[usize]) -> String {
+    digest_of(schema, table, Some(also))
+}
+
+fn digest_of(schema: &SchemaIndex, table: usize, only: Option<&[usize]>) -> String {
     let info = schema.info();
     let t = schema.table(table);
     let mut head = Vec::new();
@@ -32,10 +43,17 @@ pub fn digest(schema: &SchemaIndex, table: usize) -> String {
         .iter()
         .filter(|f| f.schema == t.schema && f.table == t.name && f.columns.len() == 1)
         .collect();
-    let columns: Vec<String> = schema
-        .columns(table)
+    let all = schema.columns(table);
+    let kept = |(i, c): &(usize, &tangul_core::ColumnMeta)| {
+        only.is_none_or(|also| {
+            c.primary_key || keys.iter().any(|f| f.columns[0] == c.name) || also.contains(i)
+        })
+    };
+    let mut columns: Vec<String> = all
         .iter()
-        .map(|c| {
+        .enumerate()
+        .filter(kept)
+        .map(|(_, c)| {
             let mut s = format!("{} {}", c.name, c.data_type);
             if c.primary_key {
                 s.push_str(" pk");
@@ -67,8 +85,17 @@ pub fn digest(schema: &SchemaIndex, table: usize) -> String {
             s
         })
         .collect();
+    if columns.len() < all.len() {
+        columns.push(format!(
+            "+{} more (describe_table)",
+            all.len() - columns.len()
+        ));
+    }
     if !columns.is_empty() {
         out.push_str(&format!("\n  {}", columns.join(", ")));
+    }
+    if only.is_some() {
+        return out;
     }
     for check in info
         .checks
@@ -174,5 +201,12 @@ mod tests {
         );
         let daily = s.resolve(Some("app"), "daily").unwrap();
         assert_eq!(digest(&s, daily), "app.daily (materialized view)");
+        // Only some columns: the keys, those asked for, how many more; no checks.
+        assert_eq!(
+            super::digest_some(&s, orders, &[3]),
+            "app.orders (~300000 rows) — Customer orders\n  \
+             id bigint pk, user_id integer → app.users.id, ordered date \"Day placed\", \
+             +1 more (describe_table)"
+        );
     }
 }
