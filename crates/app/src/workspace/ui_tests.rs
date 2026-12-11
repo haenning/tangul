@@ -5622,10 +5622,18 @@ fn cells_with_links_open_them_from_their_button(cx: &mut TestAppContext) {
         (1usize, "https://example.com/doc"),
         (0, "https://admin.example.com/u/7"),
     ] {
+        // Marked: the button is drawn over the mark and takes the click.
+        step(handle, cx, |window, cx| window.click(("cell", col), cx));
         step(handle, cx, |window, cx| window.hover(("cell", col), cx));
         step(handle, cx, |window, cx| {
             window.click(("open-link", col), cx)
         });
         assert_eq!(cx.opened_url().as_deref(), Some(url));
     }
+    // Only the hovered cell shows its button.
+    step(handle, cx, |window, cx| window.hover(("cell", 1usize), cx));
+    step(handle, cx, |window, _| {
+        assert!(window.try_find(("open-link", 0usize)).is_none());
+        assert!(window.try_find(("open-link", 1usize)).is_some());
+    });
 }

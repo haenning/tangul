@@ -73,6 +73,7 @@ impl FileKind {
                 if let Ok(root) = json::parse(text) {
                     let schema = database.and_then(DatabaseFile::schema);
                     problems.extend(ai_rules::problems(&root, schema.as_deref()));
+                    problems.extend(tangul_assist::links::file_warnings(&root));
                     // One popup per place: what a marked pattern means goes below
                     // the problem (hovering it shows only this).
                     let namespace = database.map_or(Namespace::Schema, |d| d.namespace);

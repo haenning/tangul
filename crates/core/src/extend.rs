@@ -14,9 +14,10 @@
 //!
 //! Keys are patterns as in content blocking ([`crate::ai_view`]), without
 //! exceptions; where several match a column, the last one in the file decides.
-//! `show: false` (the default): the cell shows the value and links to the extended
-//! text, which must then start with `http://` or `https://`. `show: true`: the cell
-//! shows the extended text (a link only if it is a web address).
+//! `show` only decides what the cell shows: the value (`false`, the default) or the
+//! extended text. The cell links to the extended text where it starts with a scheme
+//! of its own (`https://`, `mailto:`, `slack://`: the user wrote it, so any), else
+//! where it is a link a value could be.
 
 use std::fmt;
 
@@ -80,15 +81,20 @@ impl Extension {
 
     /// Why the extension can't be used, if it can't.
     pub fn check(&self) -> Result<(), String> {
-        let template = Template::parse(&self.extend)?;
-        if !self.show && !template.is_web() {
-            return Err(format!(
-                "{:?}: with \"show\": false the value is shown and links to the extended \
-                 text, so it must start with http:// or https:// (or set \"show\": true)",
+        Template::parse(&self.extend).map(|_| ())
+    }
+
+    /// Why it may do nothing: the value is shown and the extended text names no
+    /// scheme of its own, so it is a link only where a value makes it one.
+    pub fn may_do_nothing(&self) -> Option<String> {
+        let template = Template::parse(&self.extend).ok()?;
+        (!self.show && template.scheme().is_none()).then(|| {
+            format!(
+                "{:?} doesn't start with a scheme (https://, mailto:, …), and with \"show\": \
+                 false the value is shown as it is: this may do nothing",
                 self.extend
-            ));
-        }
-        Ok(())
+            )
+        })
     }
 }
 
@@ -174,17 +180,19 @@ impl Template {
         out
     }
 
-    /// Whether it starts with `http://` or `https://` itself, whatever the value.
-    pub fn is_web(&self) -> bool {
+    /// The scheme it starts with itself (`https`, `mailto`, `slack` …), whatever
+    /// the value: the user wrote it, so it may be any.
+    pub fn scheme(&self) -> Option<&str> {
         let Some(Part::Text(first)) = self.0.first() else {
-            return false;
+            return None;
         };
-        ["http://", "https://"].iter().any(|scheme| {
-            first.len() > scheme.len()
-                && first
-                    .get(..scheme.len())
-                    .is_some_and(|s| s.eq_ignore_ascii_case(scheme))
-        })
+        let (scheme, rest) = first.split_once(':')?;
+        let mut chars = scheme.chars();
+        // `Total: {value}` is a label, not a scheme.
+        let valid = !rest.starts_with(char::is_whitespace)
+            && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+        valid.then_some(scheme)
     }
 }
 
@@ -282,15 +290,23 @@ mod tests {
             t.render("7", |v| format!("<{v}>")),
             "https://x.io/<7>?a={b}&c=<7>"
         );
-        assert!(t.is_web());
-        assert!(!Template::parse("{value} kWh").unwrap().is_web());
-        assert!(
-            !Template::parse("http://{value}").unwrap().is_web(),
-            "no host"
+        let scheme = |t: &str| Template::parse(t).unwrap().scheme().map(str::to_string);
+        assert_eq!(scheme("https://x.io/{value}").as_deref(), Some("https"));
+        assert_eq!(scheme("HTTPS://a/{value}").as_deref(), Some("HTTPS"));
+        assert_eq!(scheme("mailto:{value}").as_deref(), Some("mailto"));
+        assert_eq!(
+            scheme("x-app+v1.2://open?id={value}").as_deref(),
+            Some("x-app+v1.2")
         );
-        assert!(Template::parse("HTTPS://a/{value}").unwrap().is_web());
-        assert!(!Template::parse("ftp://a/{value}").unwrap().is_web());
-        assert!(!Template::parse("{value}").unwrap().is_web());
+        for none in [
+            "{value} kWh",
+            "{value}",
+            "Total: {value}",
+            "1x:{value}",
+            ":{value}",
+        ] {
+            assert_eq!(scheme(none), None, "{none}");
+        }
         for (bad, why) in [
             ("https://x/{id}", "unknown variable {id}"),
             ("https://x/{value", "a { without its }"),
@@ -324,16 +340,28 @@ mod tests {
     }
 
     #[test]
+    fn show_is_only_what_the_cell_shows() {
+        let ext = |json: &str| -> Extension { serde_json::from_str(json).unwrap() };
+        // Allowed whatever it extends to; only a warning where it may do nothing.
+        let plain = ext(r#"{"extend": "{value} kWh"}"#);
+        assert_eq!(plain.check(), Ok(()));
+        assert!(plain.may_do_nothing().unwrap().contains("may do nothing"));
+        for fine in [
+            r#"{"extend": "{value} kWh", "show": true}"#,
+            r#"{"extend": "mailto:{value}"}"#,
+            r#"{"extend": "slack://user?id={value}"}"#,
+        ] {
+            assert_eq!(ext(fine).may_do_nothing(), None, "{fine}");
+        }
+    }
+
+    #[test]
     fn wrong_entries_are_left_out_and_named() {
         for (bad, why) in [
             (r#"{"id": {"extend": "https://a/{value}"}}"#, "no dot"),
             (
                 r#"{"!..id": {"extend": "https://a/{value}"}}"#,
                 "exceptions",
-            ),
-            (
-                r#"{"..id": {"extend": "{value} kWh"}}"#,
-                "must start with http",
             ),
             (
                 r#"{"..id": {"extend": "https://a/{x}"}}"#,
