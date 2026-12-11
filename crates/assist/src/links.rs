@@ -1,4 +1,4 @@
-//! Links in results: values that are web addresses, and column extensions
+//! Links in results: values that are links, and column extensions
 //! (`tangul_core::extend`) that link or extend a column's values. Only what the grid
 //! shows changes; the value stays what it is for everything else.
 
@@ -6,23 +6,34 @@ use tangul_core::ai_view::Pattern;
 use tangul_core::extend::{ColumnExtensions, Template};
 
 use crate::columns::ColumnFacts;
+use crate::json::{Kind, Node, Problem};
 
 /// Longest address offered as a link.
 const MAX_URL: usize = 4096;
 
-/// `text` as a web address to open: the whole of it (spaces around aside) is one
-/// `http://` or `https://` address with a host, and nothing else. Other schemes
-/// (`file:`, `javascript:`, an app's own) never are: values come from the database.
-pub fn web_link(text: &str) -> Option<&str> {
+/// `text` as a link to open: the whole of it (spaces around aside) is one
+/// `http://` or `https://` address with a host, a `mailto:` or a `tel:` link, and
+/// nothing else. Other schemes (`file:`, `smb:`, `javascript:`, an app's own)
+/// never are: values come from the database, and those start programs.
+pub fn value_link(text: &str) -> Option<&str> {
     let url = text.trim();
     if url.len() > MAX_URL || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
-    let rest = ["http://", "https://"].iter().find_map(|scheme| {
+    let after = |scheme: &str| {
         url.get(..scheme.len())
             .filter(|s| s.eq_ignore_ascii_case(scheme))
             .map(|_| &url[scheme.len()..])
-    })?;
+    };
+    if let Some(to) = after("mailto:") {
+        return (!to.is_empty()).then_some(url);
+    }
+    if let Some(number) = after("tel:") {
+        let dialable = |c: char| c.is_ascii_digit() || "+-.()".contains(c);
+        return (number.chars().any(|c| c.is_ascii_digit()) && number.chars().all(dialable))
+            .then_some(url);
+    }
+    let rest = after("http://").or_else(|| after("https://"))?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or_default();
     let host = host.strip_prefix('[').map_or_else(
@@ -53,7 +64,7 @@ pub fn encode(value: &str) -> String {
 pub struct Cell {
     /// The text to show instead of the value (`None`: the value).
     pub shown: Option<String>,
-    /// The web address it opens.
+    /// The link it opens.
     pub link: Option<String>,
 }
 
@@ -65,10 +76,14 @@ pub struct ColumnExtension {
 }
 
 impl ColumnExtension {
-    /// What a cell with `value` shows and links to.
+    /// What a cell with `value` shows and links to: a link where the extension
+    /// names its own scheme (the value percent-encoded in it), else where the
+    /// extended text is a link a value could be ([`value_link`]).
     pub fn apply(&self, value: &str) -> Cell {
-        let target = self.template.render(value, encode);
-        let link = web_link(&target).map(str::to_string);
+        let link = match self.template.scheme() {
+            Some(_) => Some(self.template.render(value, encode)),
+            None => value_link(&self.template.render(value, str::to_string)).map(str::to_string),
+        };
         Cell {
             shown: self
                 .show
@@ -79,13 +94,13 @@ impl ColumnExtension {
 }
 
 /// What a cell with `value` shows and links to, with its column's extension if
-/// it has one: else the value itself, a link if it is a web address.
+/// it has one: else the value itself, a link if it is one ([`value_link`]).
 pub fn cell(value: &str, extension: Option<&ColumnExtension>) -> Cell {
     match extension {
         Some(extension) => extension.apply(value),
         None => Cell {
             shown: None,
-            link: web_link(value).map(str::to_string),
+            link: value_link(value).map(str::to_string),
         },
     }
 }
@@ -127,26 +142,57 @@ pub fn result_extensions(
         .collect()
 }
 
+/// Warnings for a database's settings file (`root`, as written): column
+/// extensions that may do nothing (they are allowed, as who knows).
+pub fn file_warnings(root: &Node) -> Vec<Problem> {
+    let members = |node: &Node| match &node.kind {
+        Kind::Object(members) => members.clone(),
+        _ => Vec::new(),
+    };
+    let Some(columns) = members(root).into_iter().find(|m| m.key == "columns") else {
+        return Vec::new();
+    };
+    members(&columns.value)
+        .into_iter()
+        .filter_map(|m| {
+            let extension: tangul_core::extend::Extension =
+                serde_json::from_value(m.value.value()).ok()?;
+            let why = extension.may_do_nothing()?;
+            Some(Problem::warning(m.key_range, why))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn web_links_are_whole_http_addresses() {
+    fn value_links_are_whole_addresses_of_a_few_schemes() {
         for ok in [
             "https://example.com",
             " http://example.com/a?b=c#d ",
             "HTTPS://user@example.com:8080/x",
             "http://[::1]:3000/",
             "http://localhost",
+            "mailto:anna@example.com",
+            "MAILTO:anna@example.com?subject=Hi",
+            "tel:+49-30-1234567",
+            "tel:(030)1234",
         ] {
-            assert_eq!(web_link(ok), Some(ok.trim()), "{ok}");
+            assert_eq!(value_link(ok), Some(ok.trim()), "{ok}");
         }
         for no in [
             "file:///etc/passwd",
             "javascript:alert(1)",
             "vscode://file/x",
             "ftp://example.com",
+            "smb://server/share",
+            "mailto:",
+            "tel:",
+            "tel:+49 30 1234",
+            "tel:call-me",
+            "anna@example.com",
             "https://",
             "https:///path",
             "http://user@/x",
@@ -158,10 +204,10 @@ mod tests {
             "example.com",
             "",
         ] {
-            assert_eq!(web_link(no), None, "{no}");
+            assert_eq!(value_link(no), None, "{no}");
         }
         assert_eq!(
-            web_link(&format!("https://a.io/{}", "x".repeat(MAX_URL))),
+            value_link(&format!("https://a.io/{}", "x".repeat(MAX_URL))),
             None
         );
     }
@@ -240,25 +286,70 @@ mod tests {
     }
 
     #[test]
-    fn shown_extensions_link_when_they_are_web_addresses() {
-        let ext = extensions(r#"{"..url": {"extend": "{value}/docs", "show": true}}"#);
-        let got = result_extensions(&ext, &[facts("s", "t", "url")], "select url from t");
+    fn links_follow_the_extended_text_whatever_is_shown() {
+        let one = |json: &str, value: &str| {
+            let ext = extensions(&format!(r#"{{"..c": {json}}}"#));
+            let got = result_extensions(&ext, &[facts("s", "t", "c")], "select c from t");
+            cell(value, got[0].as_ref())
+        };
+        // No scheme of its own: a link where the extended text is one a value
+        // could be.
         assert_eq!(
-            cell("https://x.io", got[0].as_ref()),
+            one(
+                r#"{"extend": "{value}/docs", "show": true}"#,
+                "https://x.io"
+            ),
             Cell {
                 shown: Some("https://x.io/docs".into()),
-                // The value is encoded in the target, so a whole address isn't one.
-                link: None
+                link: Some("https://x.io/docs".into())
             }
         );
-        let ext = extensions(r#"{"..id": {"extend": "https://x.io/{value}", "show": true}}"#);
-        let got = result_extensions(&ext, &[facts("s", "t", "id")], "select id from t");
         assert_eq!(
-            cell("7", got[0].as_ref()),
+            one(r#"{"extend": "{value}/docs"}"#, "https://x.io")
+                .link
+                .as_deref(),
+            Some("https://x.io/docs"),
+            "show doesn't matter"
+        );
+        assert_eq!(one(r#"{"extend": "{value}/docs"}"#, "file:///x").link, None);
+        assert_eq!(
+            one(r#"{"extend": "{value} kWh", "show": true}"#, "3").link,
+            None
+        );
+        // Its own scheme, any the user writes; the value can't change it.
+        assert_eq!(
+            one(r#"{"extend": "https://x.io/{value}", "show": true}"#, "7"),
             Cell {
                 shown: Some("https://x.io/7".into()),
                 link: Some("https://x.io/7".into())
             }
         );
+        assert_eq!(
+            one(r#"{"extend": "mailto:{value}"}"#, "a b@c.de")
+                .link
+                .as_deref(),
+            Some("mailto:a%20b%40c.de")
+        );
+        assert_eq!(
+            one(r#"{"extend": "slack://user?id={value}"}"#, "U1/../x")
+                .link
+                .as_deref(),
+            Some("slack://user?id=U1%2F..%2Fx")
+        );
+    }
+
+    #[test]
+    fn extensions_that_may_do_nothing_are_warnings() {
+        let text = r#"{"ai": {}, "columns": {
+            "..kwh": {"extend": "{value} kWh"},
+            "..id": {"extend": "https://x.io/{value}"},
+            "..n": {"extend": "{value} kWh", "show": true},
+            "..bad": {"extend": "https://x.io/{id}"}}}"#;
+        let warnings = file_warnings(&crate::json::parse(text).unwrap());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(&text[warnings[0].range.clone()], "\"..kwh\"");
+        assert!(warnings[0].message.contains("may do nothing"));
+        assert!(file_warnings(&crate::json::parse("{}").unwrap()).is_empty());
+        assert!(file_warnings(&crate::json::parse(r#"{"columns": 1}"#).unwrap()).is_empty());
     }
 }

@@ -2230,7 +2230,7 @@ mod tests {
         );
         let shown = d.cell_link(0, 0).unwrap();
         assert_eq!(shown.shown.as_deref(), Some("#1 (https://x.io/1)"));
-        assert_eq!(shown.link, None, "not a web address as a whole");
+        assert_eq!(shown.link, None, "not a link as a whole");
         assert_eq!(d.cell_link(0, 1).unwrap().shown, None);
         assert_eq!(d.cell_link(1, 1), None, "NULL");
         // Copying keeps the value.

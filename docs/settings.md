@@ -172,9 +172,16 @@ admin page for an id:
   a column, the last one decides.
 - `extend`: a text with `{value}` (the only variable so far; `{{` and `}}` are
   braces). In a link the value is percent-encoded.
-- `show` (default `false`): the cell shows the value and links to the extended text,
-  which must then start with `http://` or `https://`. With `true` the cell shows the
-  extended text, a link if it is a web address.
+- `show` (default `false`) only decides what the cell shows: the value, or with
+  `true` the extended text. Whether it is a link doesn't depend on it.
+- The cell links to the extended text when it starts with a scheme of its own
+  (`https://`, `mailto:`, `tel:`, an app's like `slack://`: you wrote it, so any);
+  else when the extended text is a link a value could be (below). With `show:
+  false` and no scheme of its own the extension may do nothing; the file's tab
+  marks that as a warning.
+- Without an extension a value is a link when the whole of it is an `http(s)://`
+  address, a `mailto:` or a `tel:` link; no other scheme, as values come from the
+  database.
 - Only what the grid shows changes: copying, filters, sorting, the value viewer and
   exports keep the value. A column gets an extension only where it is clearly that
   table column (as typed, renamed or through `*`; not computed, not in a `UNION`).
