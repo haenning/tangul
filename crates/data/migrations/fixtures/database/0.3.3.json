@@ -1,0 +1,11 @@
+{
+  "version": "0.3.3",
+  "ai": {
+    "content_blocking": {
+      "redact": [],
+      "hide": [],
+      "block_queries": []
+    }
+  },
+  "columns": {}
+}
