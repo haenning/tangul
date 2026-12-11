@@ -58,13 +58,14 @@ const PEEK_HEIGHT: f32 = 240.;
 const PEEK_CHARS: usize = 2_000;
 
 /// What the grid draws after the rows (gpui's deferred priorities), bottom to top:
-/// the mark, the inspected and compared cells, the row handles, the column summary,
-/// the count beside the pointer while dragging.
+/// the mark, the inspected and compared cells, a hovered cell's link button, the row
+/// handles, the column summary, the count beside the pointer while dragging.
 const LAYER_MARK: usize = 0;
 const LAYER_INSPECTED: usize = 1;
-const LAYER_HANDLE: usize = 2;
-const LAYER_SUMMARY: usize = 3;
-pub(super) const LAYER_DRAG_CHIP: usize = 4;
+const LAYER_LINK: usize = 2;
+const LAYER_HANDLE: usize = 3;
+const LAYER_SUMMARY: usize = 4;
+pub(super) const LAYER_DRAG_CHIP: usize = 5;
 
 /// The line the table draws under each row (outside its cells).
 const ROW_LINE: Pixels = px(1.);
@@ -110,6 +111,8 @@ pub struct ResultsDelegate {
     pub facts: Vec<Option<ColumnFacts>>,
     /// Per result column, its extension from the database's settings (`columns`).
     pub extensions: Vec<Option<ColumnExtension>>,
+    /// The cell with a link under the pointer: (row, column); its button shows.
+    link_hovered: Option<(usize, usize)>,
     /// Filters and sort applied to the result (shown in the headers).
     pub refine: Refine,
     /// The result can be filtered, sorted and paged (a single SELECT).
@@ -179,6 +182,7 @@ impl ResultsDelegate {
         self.edit = None;
         self.facts.clear();
         self.extensions.clear();
+        self.link_hovered = None;
         self.more = false;
         self.hovered = None;
         self.filter_open = None;
@@ -2033,11 +2037,20 @@ impl TableDelegate for ResultsDelegate {
         let value = div().size_full().overflow_hidden().whitespace_nowrap();
         let shown = self.cell_link(row_ix, col_ix);
         let link = shown.as_ref().and_then(|c| c.link.clone());
-        let cell = cell.when_some(link, |d, link| {
-            d.group(CELL_GROUP)
-                .child(link_button(col_ix, link.into(), cx))
+        let cell = cell.when(link.is_some(), |d| {
+            d.on_hover(cx.listener(move |table, hovered: &bool, _, cx| {
+                let d = table.delegate_mut();
+                let here = Some((row_ix, col_ix));
+                if *hovered {
+                    d.link_hovered = here;
+                } else if d.link_hovered == here {
+                    d.link_hovered = None;
+                }
+                cx.notify();
+            }))
         });
-        cell.child(match self.result.cell(row_ix, col_ix) {
+        let link = link.filter(|_| self.link_hovered == Some((row_ix, col_ix)));
+        let cell = cell.child(match self.result.cell(row_ix, col_ix) {
             None => value.text_color(null).child("NULL"),
             // Nothing more to show for an empty string.
             Some("") => value,
@@ -2057,15 +2070,19 @@ impl TableDelegate for ResultsDelegate {
                         }),
                 )
             }
+        });
+        // Over the value, the mark and the inspected cell, while the cell is hovered.
+        cell.when_some(link, |d, link| {
+            d.child(over_row_line(
+                link_button(col_ix, link.into(), cx),
+                LAYER_LINK,
+            ))
         })
     }
 }
 
-/// The group of a cell with a link: its button shows while the cell is hovered.
-const CELL_GROUP: &str = "grid-cell";
-
-/// The button that opens a cell's link: at the cell's right end while it is
-/// hovered; hovering it shows the whole address. A click on it opens the link and
+/// The button that opens a cell's link, at the cell's right end; hovering it shows
+/// the whole address. A click on it opens the link and
 /// leaves the mark as it is.
 fn link_button(col_ix: usize, link: SharedString, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
@@ -2077,8 +2094,6 @@ fn link_button(col_ix: usize, link: SharedString, cx: &App) -> impl IntoElement 
         .right_0()
         .flex()
         .items_center()
-        .invisible()
-        .group_hover(CELL_GROUP, |s| s.visible())
         .child(
             div()
                 .id(("open-link", col_ix))
