@@ -60,7 +60,6 @@ use gpui_kit::component::{
     notification::Notification,
     resizable::{ResizableState, h_resizable, resizable_panel},
     spinner::Spinner,
-    tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
 };
@@ -204,6 +203,7 @@ pub struct Workspace {
     db_tabs: database_tabs::DatabaseTabs,
     /// A tab's title being edited in the tab bar.
     renaming: Option<tabs::Renaming>,
+    tab_strip: tabs::TabStrip,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _pump: Task<()>,
@@ -344,6 +344,7 @@ impl Workspace {
             perf_checks: perf_boards::PerfChecks::default(),
             db_tabs: database_tabs::DatabaseTabs::default(),
             renaming: None,
+            tab_strip: tabs::TabStrip::default(),
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![
                 search_sub,

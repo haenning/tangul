@@ -1,6 +1,14 @@
 //! Tabs: opening, closing, pinning, running their SQL, and the tab bar.
 
 use super::*;
+use gpui_kit::base::InteractiveElementExt as _;
+
+/// The tab strip's scrolling, and the tab it last scrolled into view.
+#[derive(Default)]
+pub(super) struct TabStrip {
+    pub(super) scroll: ScrollHandle,
+    pub(super) revealed: std::cell::Cell<Option<TabId>>,
+}
 
 /// A tab's title edited where it is shown: Enter or a click elsewhere keeps it,
 /// Esc drops it.
@@ -595,8 +603,28 @@ impl Workspace {
         tab.update(cx, |t, _| t.title = title.to_string().into());
     }
 
+    /// The tab bar: our own strip (like Zed's), so tabs can be told apart by a line
+    /// in the border color on the side away from the selected tab; the selected
+    /// tab is open to the content below.
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.entity().downgrade();
+        let active = self.tabs.active_index();
+        let count = self.tabs.items().count();
+        // The selected tab scrolls into view once each time another one is selected,
+        // so the wheel can still move the strip.
+        let active_id = self.tabs.active().map(|t| t.id(cx));
+        if self.tab_strip.revealed.get() != active_id {
+            self.tab_strip.revealed.set(active_id);
+            self.tab_strip.scroll.scroll_to_item(active);
+        }
+        let theme = cx.theme();
+        let (border, tab_active, fg, active_fg, muted) = (
+            theme.border,
+            theme.tokens.tab_active,
+            theme.tab_foreground,
+            theme.tab_active_foreground,
+            theme.muted_foreground,
+        );
         let tabs = self.tabs.items().enumerate().map(|(ix, tab)| {
             let (id, pinned, title) = (tab.id(cx), self.tabs.is_pinned(ix), tab.title(cx));
             // A file tab (settings) holds no query to bookmark.
@@ -604,7 +632,13 @@ impl Workspace {
             let bookmarked = query.is_some_and(|t| t.bookmark_id.is_some());
             let has_sql = query.is_some_and(|t| !t.sql(cx).trim().is_empty());
             let from_tile = query.is_some_and(|t| t.board_tile.is_some());
-            let label: SharedString = if tab.is_dirty(cx) {
+            let dirty = tab.is_dirty(cx);
+            // Settings files carry an icon instead: muted while saved, in the
+            // text color with unsaved changes.
+            let settings = tab
+                .file()
+                .is_some_and(|f| f.read(cx).kind() != FileKind::Theme);
+            let label: SharedString = if dirty && !settings {
                 format!("{title} •").into()
             } else {
                 title
@@ -621,6 +655,13 @@ impl Workspace {
                 .gap_1()
                 .items_center()
                 .when(pinned, |this| this.child(Icon::new(Lucide::Pin).xsmall()))
+                .when(settings, |this| {
+                    this.child(Icon::new(IconName::Settings).xsmall().text_color(if dirty {
+                        active_fg
+                    } else {
+                        muted
+                    }))
+                })
                 // A board tile's own tab.
                 .when(from_tile, |this| {
                     this.child(Icon::new(Lucide::LayoutDashboard).xsmall())
@@ -655,12 +696,40 @@ impl Workspace {
                         tab_menu(menu, id, pinned, bookmarked, has_sql, from_tile, &weak)
                     }
                 });
-            Tab::new()
-                .aria_label(label)
+            let selected = ix == active;
+            base::Tab::new(("tab", id.0 as usize))
+                .selected(selected)
+                .accessibility_label(label)
+                .set_position(ix + 1, count)
+                .h_full()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .pl_3()
+                .pr(if pinned { px(12.) } else { px(4.) })
+                .text_sm()
+                .border_color(border)
+                // One line between two tabs, on the side away from the selected one;
+                // a pixel of padding instead keeps the widths equal.
+                .map(|this| match ix.cmp(&active) {
+                    std::cmp::Ordering::Equal if ix == 0 => this.border_r_1(),
+                    std::cmp::Ordering::Equal => this.border_l_1().border_r_1(),
+                    std::cmp::Ordering::Less if ix == 0 => this.mr(px(1.)),
+                    std::cmp::Ordering::Less => this.border_l_1().mr(px(1.)),
+                    std::cmp::Ordering::Greater => this.border_r_1().ml(px(1.)),
+                })
+                .map(|this| {
+                    if selected {
+                        this.bg(tab_active).text_color(active_fg)
+                    } else {
+                        this.text_color(fg).hover(|s| s.text_color(active_fg))
+                    }
+                })
                 .child(content)
                 // Pinned tabs have no close button; the shortcut and menu still close them.
                 .when(!pinned, |this| {
-                    this.suffix(
+                    this.child(
                         Button::new(("close-tab", ix))
                             .icon(IconName::Close)
                             .ghost()
@@ -671,6 +740,13 @@ impl Workspace {
                             })),
                     )
                 })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.tabs.set_active(ix);
+                    if let Some(tab) = this.tabs.active().cloned() {
+                        tab.focus(window, cx);
+                    }
+                    cx.notify();
+                }))
                 // Like browsers: closes when released on the tab it was pressed on.
                 .on_mouse_down(
                     MouseButton::Middle,
@@ -685,24 +761,52 @@ impl Workspace {
                     }),
                 )
         });
-        TabBar::new("tabs")
-            .children(tabs)
-            .selected_index(self.tabs.active_index())
-            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                this.tabs.set_active(*ix);
-                if let Some(tab) = this.tabs.active().cloned() {
-                    tab.focus(window, cx);
-                }
-                cx.notify();
-            }))
-            .suffix(
-                Button::new("new-tab")
-                    .icon(IconName::Plus)
-                    .ghost()
-                    .xsmall()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.add_tab("", window, cx);
-                    })),
+        let scroll = &self.tab_strip.scroll;
+        h_flex()
+            .id("tabs")
+            .relative()
+            .h(px(32.))
+            .flex_shrink_0()
+            .bg(cx.theme().tokens.tab_bar)
+            // The bar's bottom line, under the tabs: the selected tab covers it.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .size_full()
+                    .border_b_1()
+                    .border_color(border),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_x_hidden()
+                    .child(
+                        h_flex()
+                            .id("tabs-inner")
+                            .h_full()
+                            .overflow_x_scroll()
+                            .lock_scroll_axis()
+                            .track_scroll(scroll)
+                            .children(tabs),
+                    )
+                    // Outside the tracked children so tab indices stay unchanged.
+                    .child(base::ScrollableMask::vertical_wheel(scroll)),
+            )
+            .child(
+                div().px_1().child(
+                    Button::new("new-tab")
+                        .icon(IconName::Plus)
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.add_tab("", window, cx);
+                        })),
+                ),
             )
     }
 }

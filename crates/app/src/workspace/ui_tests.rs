@@ -3669,6 +3669,8 @@ fn a_settings_file_is_upgraded_or_reverted_in_the_editor_unsaved(cx: &mut TestAp
     let tab = workspace.read_with(cx, |ws, _| {
         ws.tabs.active().and_then(|t| t.file()).cloned().unwrap()
     });
+    // Named for what it is, not by its file name.
+    assert_eq!(tab.read_with(cx, |t, _| t.title.clone()), "DB settings");
     let parsed = |cx: &mut TestAppContext| -> tangul_core::ai_view::DatabaseSettings {
         let text = tab.read_with(cx, |t, cx| t.text(cx));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
