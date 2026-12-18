@@ -1,7 +1,6 @@
 //! The text of a conversation: SQL blocks in answers, a title for it, and what
 //! is kept of it (passwords in SQL never are).
 
-use serde_json::Value;
 use tangul_assist::redact::redact;
 use tangul_llm::{Message, Part};
 
@@ -79,9 +78,7 @@ pub fn for_storage(message: &Message) -> Message {
             },
             Part::ToolCall(call) => {
                 let mut call = call.clone();
-                if let Some(Value::String(sql)) = call.input.get_mut("sql") {
-                    *sql = redact(sql).into_owned();
-                }
+                crate::tool::redact_sql_in(&mut call.input);
                 Part::ToolCall(call)
             }
             Part::ToolResult(result) => {
@@ -152,7 +149,7 @@ mod tests {
                 Part::ToolCall(ToolCall {
                     id: "1".into(),
                     name: "propose_sql".into(),
-                    input: json!({"sql": secret, "title": "x"}),
+                    input: json!({"queries": [{"sql": secret, "title": "x"}]}),
                     signature: None,
                 }),
                 Part::ToolResult(ToolResult {

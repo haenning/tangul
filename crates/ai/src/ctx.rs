@@ -109,6 +109,8 @@ pub struct SqlProposal {
     pub title: Option<String>,
     /// A query's result is shown as this chart once the user runs it.
     pub chart: Option<ChartRequest>,
+    /// The tab group it opens in (an open one of this name, or a new one).
+    pub group: Option<String>,
 }
 
 /// Where proposals go.

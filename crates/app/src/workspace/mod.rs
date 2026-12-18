@@ -108,7 +108,7 @@ use crate::{
     query_tab::{QueryTab, TabEvent, TabOrigin},
     result_view::CellValue,
     settings,
-    tabs::{TabItem, Tabs},
+    tabs::{TabGroup, TabItem, Tabs},
     ui::{TEXT_WIDTH, TextCard},
 };
 

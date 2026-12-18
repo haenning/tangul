@@ -93,6 +93,23 @@ pub trait Tool: Send + Sync {
     async fn call(&self, ctx: &Ctx, input: Value) -> Result<ToolOutput, ToolError>;
 }
 
+/// Replaces passwords (`… PASSWORD '…'`) in every `sql` string of a tool's input,
+/// however deep (`propose_sql` has one per entry of `queries`).
+pub(crate) fn redact_sql_in(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (key, field) in fields.iter_mut() {
+                match field {
+                    Value::String(sql) if key == "sql" => *sql = redact(sql).into_owned(),
+                    other => redact_sql_in(other),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(redact_sql_in),
+        _ => {}
+    }
+}
+
 /// The input schema of a tool, derived from its input type (doc comments become
 /// the field descriptions).
 pub(crate) fn schema_of<T: JsonSchema>() -> Value {
@@ -165,9 +182,7 @@ impl Registry {
                 });
             // Passwords in SQL (`… PASSWORD '…'`) are never kept.
             let mut logged = input.clone();
-            if let Some(Value::String(sql)) = logged.get_mut("sql") {
-                *sql = redact(sql).into_owned();
-            }
+            redact_sql_in(&mut logged);
             (*caller, sink.clone(), connection, clip(&logged.to_string()))
         });
         let tool = self.tools.iter().find(|t| t.name() == name);

@@ -509,6 +509,9 @@ impl Workspace {
             .clone()
             .unwrap_or_else(|| format!("Proposed · {}", proposal.connection));
         self.open_sql(&title, &proposal.sql, window, cx);
+        if let Some(group) = &proposal.group {
+            self.tabs.join_group(self.tabs.active_index(), group);
+        }
         let Some(tab) = self.tabs.active_query().cloned() else {
             return;
         };

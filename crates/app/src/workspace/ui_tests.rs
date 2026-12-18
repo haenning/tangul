@@ -1596,6 +1596,7 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
         sql: sql.into(),
         title: None,
         chart: None,
+        group: None,
     });
     cx.run_until_parked();
     step(handle, cx, |_, cx| {
@@ -1619,6 +1620,7 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
         chart: Some(tangul_ai::ChartRequest {
             style: tangul_core::chart::ChartStyle::Bars,
         }),
+        group: None,
     });
     cx.run_until_parked();
     step(handle, cx, |_, cx| {
@@ -1631,6 +1633,75 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
             Some(tangul_core::chart::ChartStyle::Bars)
         );
     });
+}
+
+#[gpui_kit::test]
+fn proposals_of_one_group_stand_together_and_collapse(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let sink = step(handle, cx, |_, cx| {
+        workspace.update(cx, |ws, cx| {
+            shop_for_the_assistant(ws, cx);
+            ws.ai_proposals(cx)
+        })
+    });
+    let proposal = |title: &str, group: Option<&str>| tangul_ai::SqlProposal {
+        connection: "shop".into(),
+        user: "app".into(),
+        sql: "SELECT 1".into(),
+        title: Some(title.into()),
+        chart: None,
+        group: group.map(Into::into),
+    };
+    // A later batch of the same name joins the open group, after its tabs.
+    sink(proposal("A", Some("Clean up")));
+    sink(proposal("B", Some("Clean up")));
+    sink(proposal("C", None));
+    sink(proposal("D", Some("Clean up")));
+    cx.run_until_parked();
+    let layout = |cx: &mut TestAppContext| {
+        workspace.read_with(cx, |ws, cx| {
+            ws.tabs
+                .items()
+                .enumerate()
+                .map(|(ix, t)| {
+                    let group = ws.tabs.group_of(ix).map(|g| g.name.to_string());
+                    (t.title(cx).to_string(), group)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let group = || Some("Clean up".to_string());
+    assert_eq!(
+        layout(cx),
+        [
+            ("A".into(), group()),
+            ("B".into(), group()),
+            ("D".into(), group()),
+            ("C".into(), None)
+        ]
+    );
+    // The last one opened is selected, where it went.
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.tabs.active_index(), 2));
+
+    // A click on the group's name collapses it, another expands it.
+    step(handle, cx, |window, cx| {
+        window.click(("tab-group", 0usize), cx)
+    });
+    workspace.read_with(cx, |ws, _| assert!(ws.tabs.group_of(0).unwrap().collapsed));
+    step(handle, cx, |window, cx| {
+        window.click(("tab-group", 0usize), cx)
+    });
+    workspace.read_with(cx, |ws, _| assert!(!ws.tabs.group_of(0).unwrap().collapsed));
+
+    // Closing the group closes its tabs only.
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| ws.close_group(0, window, cx))
+    });
+    assert_eq!(layout(cx), [("C".into(), None)]);
+    // A new batch of that name makes a new group.
+    sink(proposal("E", Some("Clean up")));
+    cx.run_until_parked();
+    assert_eq!(layout(cx), [("C".into(), None), ("E".into(), group())]);
 }
 
 #[gpui_kit::test]

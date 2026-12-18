@@ -124,8 +124,21 @@ struct OpenTab {
     /// No close button, and middle-click doesn't close it; the menu and the shortcut
     /// still do.
     pinned: bool,
+    /// The group it is in ([`TabGroup::id`]); a group's tabs stand side by side.
+    group: Option<u64>,
     /// The workspace's subscription to the tab's events; dropped with the tab.
     _events: Option<Subscription>,
+}
+
+/// Tabs opened together (`propose_sql` with a `group`), under one name and color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabGroup {
+    pub id: u64,
+    pub name: SharedString,
+    /// Which of the theme's statement colors, in turn.
+    pub color: usize,
+    /// Only the selected tab of a collapsed group shows.
+    pub collapsed: bool,
 }
 
 /// The open tabs, left to right.
@@ -135,6 +148,10 @@ pub struct Tabs {
     active: usize,
     /// Tab a middle-button press started on; it closes if released on the same tab.
     middle_press: Option<TabId>,
+    /// The groups with tabs in them, in the order they were made.
+    groups: Vec<TabGroup>,
+    /// The next group's id and color.
+    groups_made: u64,
 }
 
 impl Tabs {
@@ -178,6 +195,7 @@ impl Tabs {
         self.open.push(OpenTab {
             item,
             pinned: false,
+            group: None,
             _events: events,
         });
         self.active = self.open.len() - 1;
@@ -192,7 +210,88 @@ impl Tabs {
         if ix < self.active || self.active >= self.open.len() {
             self.active = self.active.saturating_sub(1);
         }
+        self.drop_empty_groups();
         Some(tab.item)
+    }
+
+    /// Puts the tab at `ix` into the group `name`: after the open group of that name's
+    /// last tab, or a new group where the tab is. It stays the active tab if it was.
+    pub fn join_group(&mut self, ix: usize, name: &str) {
+        if ix >= self.open.len() {
+            return;
+        }
+        let was_active = self.active == ix;
+        let existing = self.groups.iter().find(|g| g.name == name).map(|g| g.id);
+        let (id, at) = match existing {
+            Some(id) => {
+                let last = self.open.iter().rposition(|t| t.group == Some(id));
+                // Removing the tab first moves the group left when it was before it.
+                let at = match last {
+                    Some(last) if last < ix => last + 1,
+                    Some(last) => last,
+                    None => ix,
+                };
+                (id, at)
+            }
+            None => {
+                let id = self.groups_made;
+                self.groups_made += 1;
+                self.groups.push(TabGroup {
+                    id,
+                    name: name.to_string().into(),
+                    color: id as usize,
+                    collapsed: false,
+                });
+                (id, ix)
+            }
+        };
+        let active_id = self.open.get(self.active).map(|t| t.item.clone());
+        let mut tab = self.open.remove(ix);
+        tab.group = Some(id);
+        self.open.insert(at, tab);
+        self.active = if was_active {
+            at
+        } else {
+            // Another tab stays active, wherever the move put it.
+            active_id
+                .and_then(|a| self.open.iter().position(|t| t.item == a))
+                .unwrap_or(0)
+        };
+    }
+
+    /// The group of the tab at `ix`.
+    pub fn group_of(&self, ix: usize) -> Option<&TabGroup> {
+        let id = self.open.get(ix)?.group?;
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    /// The indexes of group `id`'s tabs.
+    pub fn group_tabs(&self, id: u64) -> Vec<usize> {
+        (0..self.open.len())
+            .filter(|&ix| self.open[ix].group == Some(id))
+            .collect()
+    }
+
+    pub fn toggle_collapsed(&mut self, id: u64) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.collapsed = !g.collapsed;
+        }
+    }
+
+    /// Its tabs stay, outside any group.
+    pub fn ungroup(&mut self, id: u64) {
+        for t in &mut self.open {
+            if t.group == Some(id) {
+                t.group = None;
+            }
+        }
+        self.drop_empty_groups();
+    }
+
+    fn drop_empty_groups(&mut self) {
+        let open = &self.open;
+        self.groups
+            .retain(|g| open.iter().any(|t| t.group == Some(g.id)));
     }
 
     pub fn index_of(&self, id: TabId, cx: &App) -> Option<usize> {
@@ -229,6 +328,7 @@ impl Tabs {
             .into_iter()
             .partition(|t| !t.item.of_database());
         self.open = bound;
+        self.drop_empty_groups();
         self.active = active_id
             .and_then(|id| self.open.iter().position(|t| t.item.id(cx) == id))
             .unwrap_or(0);
@@ -243,7 +343,11 @@ impl Tabs {
     pub fn adopt(&mut self, tabs: Vec<UnboundTab>, activate: bool) {
         let first = self.open.len();
         let any = !tabs.is_empty();
-        self.open.extend(tabs.into_iter().map(|t| t.0));
+        // Their groups stayed with the other database's tabs.
+        self.open.extend(tabs.into_iter().map(|mut t| {
+            t.0.group = None;
+            t.0
+        }));
         if activate && any {
             self.active = first;
         }

@@ -20,10 +20,20 @@ pub(crate) struct ProposeSql;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    /// The statements, as the user should run them.
-    sql: String,
+    /// One tab each, opened in this order.
+    queries: Vec<Proposed>,
     /// A name from list_connections; can be left out when there is only one.
     connection: Option<String>,
+    /// The tabs open together as a group of this name in the tab bar; an open group
+    /// of the same name gets them added.
+    group: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Proposed {
+    /// The statements, as the user should run them.
+    sql: String,
     /// The tab's title.
     title: Option<String>,
     /// One line on what it does and why, shown above it.
@@ -45,13 +55,15 @@ impl Tool for ProposeSql {
     }
 
     fn description(&self) -> &'static str {
-        "Hand the user SQL in tangul, in a new tab, not run: they review it and run it \
-         as themselves, and its result stays with them. For any change (INSERT, UPDATE, \
-         DELETE, DDL, grants), which you never run, but only one the user asked for. \
-         For queries the user should run or edit themselves; on a schema-only database \
-         (list_connections) this is how you hand over a query, with `chart` to draw its \
-         result (label columns first, one number column last; tangul_features has the \
-         rules). A result you already got goes over with run_readonly and `show`."
+        "Hand the user SQL in tangul, one new tab per entry of `queries`, not run: they \
+         review it and run it as themselves, and its result stays with them. For any \
+         change (INSERT, UPDATE, DELETE, DDL, grants), which you never run, but only one \
+         the user asked for. For queries the user should run or edit themselves; on a \
+         schema-only database (list_connections) this is how you hand over a query, with \
+         `chart` to draw its result (label columns first, one number column last; \
+         tangul_features has the rules). Several that belong together go in one call \
+         with a `group` name; the same name again adds to that group. A result you \
+         already got goes over with run_readonly and `show`."
     }
 
     fn input_schema(&self) -> Value {
@@ -60,43 +72,72 @@ impl Tool for ProposeSql {
 
     async fn call(&self, ctx: &Ctx, value: Value) -> Result<ToolOutput, ToolError> {
         let Input {
-            sql,
+            queries,
             connection,
-            title,
-            note,
-            chart,
+            group,
         } = input(value)?;
         let sink = ctx.proposals().ok_or_else(|| {
             ToolError::NotAllowed("there is no app to open proposals in here".into())
         })?;
-        if sql.trim().is_empty() {
-            return Err(ToolError::BadInput("sql is empty".into()));
+        if queries.is_empty() {
+            return Err(ToolError::BadInput("queries is empty".into()));
         }
         let conn = ctx.conn(connection.as_deref())?;
-        let reads = guard::not_reads(&sql).is_empty();
-        if chart.is_some() && !reads {
-            return Err(ToolError::BadInput(
-                "only a query's result can be a chart".into(),
-            ));
+        let many = queries.len() > 1;
+        // All are checked before any opens: all of them or none.
+        let mut reads = Vec::with_capacity(queries.len());
+        for (n, q) in queries.iter().enumerate() {
+            let which = |e: &str| match many {
+                true => format!("query {}: {e}", n + 1),
+                false => e.to_string(),
+            };
+            if q.sql.trim().is_empty() {
+                return Err(ToolError::BadInput(which("sql is empty")));
+            }
+            let read = guard::not_reads(&q.sql).is_empty();
+            if q.chart.is_some() && !read {
+                return Err(ToolError::BadInput(which(
+                    "only a query's result can be a chart",
+                )));
+            }
+            reads.push(read);
         }
         let name = conn.name.clone();
-        let sql = match one_line(note) {
-            Some(note) => format!("-- Proposed by the assistant: {note}\n{}", sql.trim()),
-            None => format!("-- Proposed by the assistant\n{}", sql.trim()),
+        let group = one_line(group);
+        let count = queries.len();
+        for q in queries {
+            let sql = match one_line(q.note) {
+                Some(note) => format!("-- Proposed by the assistant: {note}\n{}", q.sql.trim()),
+                None => format!("-- Proposed by the assistant\n{}", q.sql.trim()),
+            };
+            sink(SqlProposal {
+                connection: name.clone(),
+                user: conn.user.clone(),
+                sql,
+                title: one_line(q.title),
+                chart: q.chart.map(|c| ChartRequest { style: c.style() }),
+                group: group.clone(),
+            });
+        }
+        let tabs = match count {
+            1 => "a new tab".to_string(),
+            n => format!("{n} new tabs"),
         };
-        sink(SqlProposal {
-            connection: name.clone(),
-            user: conn.user,
-            sql,
-            title: one_line(title),
-            chart: chart.map(|c| ChartRequest { style: c.style() }),
-        });
+        let in_group = group.map(|g| format!(" (group {g})")).unwrap_or_default();
+        let not_run = if many {
+            "None was run."
+        } else {
+            "It was not run."
+        };
         let mut text = format!(
-            "Opened in tangul in a new tab on {name} for the user to review and run. It was \
-             not run."
+            "Opened in tangul in {tabs}{in_group} on {name} for the user to review and run. \
+             {not_run}"
         );
-        if reads {
-            text.push_str(" Its result is the user's: it never comes back to you.");
+        if reads.iter().any(|r| *r) {
+            text.push_str(match many {
+                true => " Results of queries are the user's: they never come back to you.",
+                false => " Its result is the user's: it never comes back to you.",
+            });
         }
         Ok(ToolOutput::new(&Opened { connection: name }, text))
     }

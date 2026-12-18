@@ -367,7 +367,7 @@ async fn proposals_open_for_the_user_and_never_run() {
     let sql = "DELETE FROM orders WHERE id = 1";
     // Without an app to open them in (e.g. tests of the tools alone).
     assert_eq!(
-        call(&ctx, "propose_sql", json!({"sql": sql})).await,
+        call(&ctx, "propose_sql", json!({"queries": [{"sql": sql}]})).await,
         Err(ToolError::NotAllowed(
             "there is no app to open proposals in here".into()
         ))
@@ -381,8 +381,8 @@ async fn proposals_open_for_the_user_and_never_run() {
         call(
             &ctx,
             "propose_sql",
-            json!({"sql": format!("  {sql}\n"), "note": "  drop the\ntest order ",
-                   "title": " Drop\n1 "})
+            json!({"queries": [{"sql": format!("  {sql}\n"), "note": "  drop the\ntest order ",
+                   "title": " Drop\n1 "}]})
         )
         .await
         .unwrap(),
@@ -396,6 +396,7 @@ async fn proposals_open_for_the_user_and_never_run() {
             sql: format!("-- Proposed by the assistant: drop the test order\n{sql}"),
             title: Some("Drop 1".into()),
             chart: None,
+            group: None,
         }]
     );
     // A query too, here with its chart for when the user runs it.
@@ -403,8 +404,8 @@ async fn proposals_open_for_the_user_and_never_run() {
         call(
             &ctx,
             "propose_sql",
-            json!({"sql": "SELECT status, count(*) FROM orders GROUP BY 1",
-                   "chart": "bars"})
+            json!({"queries": [{"sql": "SELECT status, count(*) FROM orders GROUP BY 1",
+                   "chart": "bars"}]})
         )
         .await
         .unwrap(),
@@ -418,7 +419,12 @@ async fn proposals_open_for_the_user_and_never_run() {
         })
     );
     assert_eq!(
-        call(&ctx, "propose_sql", json!({"sql": sql, "chart": "line"})).await,
+        call(
+            &ctx,
+            "propose_sql",
+            json!({"queries": [{"sql": sql, "chart": "line"}]})
+        )
+        .await,
         Err(ToolError::BadInput(
             "only a query's result can be a chart".into()
         ))
@@ -428,7 +434,7 @@ async fn proposals_open_for_the_user_and_never_run() {
         call(
             &ctx,
             "propose_sql",
-            json!({"sql": "SELECT 1", "chart": "bars", "column": "a"})
+            json!({"queries": [{"sql": "SELECT 1", "chart": "bars", "column": "a"}]})
         )
         .await,
         Err(ToolError::BadInput(_))
@@ -448,10 +454,52 @@ async fn proposals_open_for_the_user_and_never_run() {
         );
     }
     assert_eq!(
-        call(&ctx, "propose_sql", json!({"sql": " "})).await,
+        call(&ctx, "propose_sql", json!({"queries": [{"sql": " "}]})).await,
         Err(ToolError::BadInput("sql is empty".into()))
     );
+    assert_eq!(
+        call(&ctx, "propose_sql", json!({"queries": []})).await,
+        Err(ToolError::BadInput("queries is empty".into()))
+    );
+    // Several in one group, in order; one bad entry and none opens.
+    assert_eq!(
+        call(
+            &ctx,
+            "propose_sql",
+            json!({"queries": [{"sql": "SELECT 1"}, {"sql": sql, "chart": "bars"}],
+                   "group": "Clean up"})
+        )
+        .await,
+        Err(ToolError::BadInput(
+            "query 2: only a query's result can be a chart".into()
+        ))
+    );
     assert_eq!(proposed.lock().unwrap().len(), 2);
+    assert_eq!(
+        call(
+            &ctx,
+            "propose_sql",
+            json!({"queries": [{"sql": "SELECT 1", "title": "Before"}, {"sql": sql}],
+                   "group": " Clean\nup "})
+        )
+        .await
+        .unwrap(),
+        "Opened in tangul in 2 new tabs (group Clean up) on shop for the user to review \
+         and run. None was run. Results of queries are the user's: they never come back \
+         to you."
+    );
+    let opened: Vec<_> = proposed.lock().unwrap()[2..]
+        .iter()
+        .map(|p| (p.title.clone(), p.group.clone()))
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            (Some("Before".into()), Some("Clean up".into())),
+            (None, Some("Clean up".into()))
+        ]
+    );
+    proposed.lock().unwrap().truncate(2);
     // Nothing ran.
     assert_eq!(
         call(
@@ -880,7 +928,7 @@ async fn schema_only_sees_structure_and_never_a_row() {
     // A query is proposed: it opens for the user, and no row comes back.
     let sql = "SELECT email FROM users";
     assert_eq!(
-        call(&ctx, "propose_sql", json!({"sql": sql}))
+        call(&ctx, "propose_sql", json!({"queries": [{"sql": sql}]}))
             .await
             .unwrap(),
         "Opened in tangul in a new tab on shop for the user to review and run. It was not \
