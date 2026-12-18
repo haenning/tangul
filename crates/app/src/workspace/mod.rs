@@ -105,7 +105,7 @@ use crate::{
     monitor::{self, Monitor},
     palette::{self, PaletteAction, PaletteKind},
     query_router::{QueryRouter, RunningQuery},
-    query_tab::{QueryTab, TabEvent},
+    query_tab::{QueryTab, TabEvent, TabOrigin},
     result_view::CellValue,
     settings,
     tabs::{TabItem, Tabs},
@@ -552,7 +552,7 @@ impl Render for Workspace {
                     .min_w_0()
                     // No tab bar without tabs: the empty state fills the area.
                     .when(!self.tabs.is_empty(), |this| {
-                        this.child(self.render_tabs(cx))
+                        this.child(self.render_tabs(window, cx))
                     })
                     .child(match active {
                         Some(tab) => {

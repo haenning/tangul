@@ -1760,6 +1760,9 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
         assert_eq!(tab.sql(cx), "-- Shown by the assistant\nSELECT 1 AS n");
         assert_eq!(tab.chart_view(cx), None);
         assert_eq!(tab.row_count(cx), Some(0));
+        assert_eq!(tab.origin, crate::query_tab::TabOrigin::Assistant);
+        // Seen once drawn as the selected tab.
+        assert!(!tab.has_unseen_result(cx));
     });
     step(handle, cx, |_, cx| {
         workspace.update(cx, |ws, _| {
@@ -1770,6 +1773,7 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
     step(handle, cx, |_, cx| {
         let ws = workspace.read(cx);
         let tab = ws.tabs.active_query().expect("opened").read(cx);
+        assert!(!tab.has_unseen_result(cx));
         assert_eq!(tab.title.as_ref(), "Revenue per day");
         assert_eq!(
             tab.sql(cx),
@@ -1787,6 +1791,35 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
         );
         let conn = tab.conn.as_ref().expect("on a connection");
         assert_eq!(conn.entity_id(), ws.tab_conn("app").unwrap().entity_id());
+    });
+    // A result that comes in behind another tab is new until that tab is selected.
+    let other = workspace.read_with(cx, |ws, _| {
+        ws.tabs
+            .get(ws.tabs.active_index() + 1)
+            .unwrap()
+            .query()
+            .cloned()
+            .unwrap()
+    });
+    step(handle, cx, |_, cx| {
+        other.update(cx, |t, cx| {
+            let result = tangul_core::ResultSet::new(vec![col("n")]);
+            t.show_result(
+                QueryId(999),
+                "SELECT 1 AS n",
+                result,
+                false,
+                Duration::ZERO,
+                cx,
+            )
+        })
+    });
+    step(handle, cx, |_, cx| {
+        assert!(other.read(cx).has_unseen_result(cx));
+        workspace.update(cx, |ws, _| ws.tabs.set_active(ws.tabs.active_index() + 1));
+    });
+    step(handle, cx, |_, cx| {
+        assert!(!other.read(cx).has_unseen_result(cx))
     });
 }
 

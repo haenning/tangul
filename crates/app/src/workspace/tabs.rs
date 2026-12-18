@@ -606,7 +606,7 @@ impl Workspace {
     /// The tab bar: our own strip (like Zed's), so tabs can be told apart by a line
     /// in the border color on the side away from the selected tab; the selected
     /// tab is open to the content below.
-    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.entity().downgrade();
         let active = self.tabs.active_index();
         let count = self.tabs.items().count();
@@ -617,13 +617,16 @@ impl Workspace {
             self.tab_strip.revealed.set(active_id);
             self.tab_strip.scroll.scroll_to_item(active);
         }
+        // The selected tab shows its whole title; the others at most this wide.
+        let max_inactive = window.viewport_size().width * 0.15;
         let theme = cx.theme();
-        let (border, tab_active, fg, active_fg, muted) = (
+        let (border, tab_active, fg, active_fg, muted, fresh) = (
             theme.border,
             theme.tokens.tab_active,
             theme.tab_foreground,
             theme.tab_active_foreground,
             theme.muted_foreground,
+            theme.success,
         );
         let tabs = self.tabs.items().enumerate().map(|(ix, tab)| {
             let (id, pinned, title) = (tab.id(cx), self.tabs.is_pinned(ix), tab.title(cx));
@@ -632,6 +635,30 @@ impl Workspace {
             let bookmarked = query.is_some_and(|t| t.bookmark_id.is_some());
             let has_sql = query.is_some_and(|t| !t.sql(cx).trim().is_empty());
             let from_tile = query.is_some_and(|t| t.board_tile.is_some());
+            let selected = ix == active;
+            // A query tab's icon says who opened it; a spinner while it runs, green
+            // with a result not looked at yet.
+            let status = query.filter(|_| !from_tile).map(|t| {
+                if selected {
+                    t.mark_seen(cx);
+                }
+                if t.is_running(cx) {
+                    return Spinner::new().xsmall().color(muted).into_any_element();
+                }
+                let icon = match t.origin {
+                    TabOrigin::User => Icon::new(IconName::Search),
+                    TabOrigin::Mcp => Icon::new(Lucide::Plug),
+                    TabOrigin::Assistant => Icon::new(Lucide::Bot),
+                };
+                let color = if t.has_unseen_result(cx) {
+                    fresh
+                } else if selected {
+                    active_fg
+                } else {
+                    muted
+                };
+                icon.xsmall().text_color(color).into_any_element()
+            });
             let dirty = tab.is_dirty(cx);
             // Settings files carry an icon instead: muted while saved, in the
             // text color with unsaved changes.
@@ -654,6 +681,8 @@ impl Workspace {
                 .test_support()
                 .gap_1()
                 .items_center()
+                .min_w_0()
+                .children(status)
                 .when(pinned, |this| this.child(Icon::new(Lucide::Pin).xsmall()))
                 .when(settings, |this| {
                     this.child(Icon::new(IconName::Settings).xsmall().text_color(if dirty {
@@ -682,13 +711,19 @@ impl Workspace {
                             .child(Input::new(&input).appearance(false)),
                     ),
                     // A double click on the title edits it.
-                    None => this.child(label.clone()).on_click(cx.listener(
-                        move |this, e: &ClickEvent, window, cx| {
+                    None => this
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label.clone()),
+                        )
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                             if e.click_count() == 2 {
                                 this.rename_tab(id, window, cx);
                             }
-                        },
-                    )),
+                        })),
                 })
                 .context_menu({
                     let weak = weak.clone();
@@ -696,7 +731,6 @@ impl Workspace {
                         tab_menu(menu, id, pinned, bookmarked, has_sql, from_tile, &weak)
                     }
                 });
-            let selected = ix == active;
             base::Tab::new(("tab", id.0 as usize))
                 .selected(selected)
                 .accessibility_label(label)
@@ -704,6 +738,8 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_shrink_0()
+                .overflow_hidden()
+                .when(!selected, |this| this.max_w(max_inactive))
                 .items_center()
                 .gap_1()
                 .pl_3()
