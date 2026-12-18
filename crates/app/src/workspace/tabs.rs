@@ -1,6 +1,14 @@
 //! Tabs: opening, closing, pinning, running their SQL, and the tab bar.
 
 use super::*;
+use gpui_kit::base::InteractiveElementExt as _;
+
+/// The tab strip's scrolling, and the tab it last scrolled into view.
+#[derive(Default)]
+pub(super) struct TabStrip {
+    pub(super) scroll: ScrollHandle,
+    pub(super) revealed: std::cell::Cell<Option<TabId>>,
+}
 
 /// A tab's title edited where it is shown: Enter or a click elsewhere keeps it,
 /// Esc drops it.
@@ -595,16 +603,82 @@ impl Workspace {
         tab.update(cx, |t, _| t.title = title.to_string().into());
     }
 
-    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The tab bar: our own strip (like Zed's), so tabs can be told apart by a line
+    /// in the border color on the side away from the selected tab; the selected
+    /// tab is open to the content below.
+    pub(super) fn render_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.entity().downgrade();
-        let tabs = self.tabs.items().enumerate().map(|(ix, tab)| {
+        let active = self.tabs.active_index();
+        let count = self.tabs.items().count();
+        // The selected tab shows its whole title; the others at most this wide.
+        let max_inactive = window.viewport_size().width * 0.15;
+        let theme = cx.theme();
+        let (border, tab_active, fg, active_fg, muted, fresh) = (
+            theme.border,
+            theme.tokens.tab_active,
+            theme.tab_foreground,
+            theme.tab_active_foreground,
+            theme.muted_foreground,
+            theme.success,
+        );
+        let group_colors = crate::theme::statement_colors(cx);
+        let group_color = |color: usize| group_colors[color % group_colors.len()];
+        // The strip's children: tabs, and before a group's first tab its chip.
+        let mut strip: Vec<AnyElement> = Vec::new();
+        let mut active_child = 0;
+        for (ix, tab) in self.tabs.items().enumerate() {
+            let group = self.tabs.group_of(ix).cloned();
+            let selected = ix == active;
+            if let Some(g) = &group
+                && (ix == 0 || self.tabs.group_of(ix - 1).map(|p| p.id) != Some(g.id))
+            {
+                strip.push(self.render_group_chip(g, group_color(g.color), cx));
+            }
+            // A collapsed group shows only its selected tab.
+            if group.as_ref().is_some_and(|g| g.collapsed) && !selected {
+                continue;
+            }
+            if selected {
+                active_child = strip.len();
+            }
+            // A group's other tabs show only their icon; the title on hover.
+            let minified = group.is_some() && !selected;
             let (id, pinned, title) = (tab.id(cx), self.tabs.is_pinned(ix), tab.title(cx));
             // A file tab (settings) holds no query to bookmark.
             let query = tab.query().map(|t| t.read(cx));
             let bookmarked = query.is_some_and(|t| t.bookmark_id.is_some());
             let has_sql = query.is_some_and(|t| !t.sql(cx).trim().is_empty());
             let from_tile = query.is_some_and(|t| t.board_tile.is_some());
-            let label: SharedString = if tab.is_dirty(cx) {
+            // A query tab's icon says who opened it; a spinner while it runs, green
+            // with a result not looked at yet.
+            let status = query.filter(|_| !from_tile).map(|t| -> AnyElement {
+                if selected {
+                    t.mark_seen(cx);
+                }
+                if t.is_running(cx) {
+                    return Spinner::new().xsmall().color(muted).into_any_element();
+                }
+                let icon = match t.origin {
+                    TabOrigin::User => Icon::new(IconName::Search),
+                    TabOrigin::Mcp => Icon::new(Lucide::Plug),
+                    TabOrigin::Assistant => Icon::new(Lucide::Bot),
+                };
+                let color = if t.has_unseen_result(cx) {
+                    fresh
+                } else if selected {
+                    active_fg
+                } else {
+                    muted
+                };
+                icon.xsmall().text_color(color).into_any_element()
+            });
+            let dirty = tab.is_dirty(cx);
+            // Settings files carry an icon instead: muted while saved, in the
+            // text color with unsaved changes.
+            let settings = tab
+                .file()
+                .is_some_and(|f| f.read(cx).kind() != FileKind::Theme);
+            let label: SharedString = if dirty && !settings {
                 format!("{title} •").into()
             } else {
                 title
@@ -620,7 +694,16 @@ impl Workspace {
                 .test_support()
                 .gap_1()
                 .items_center()
+                .min_w_0()
+                .children(status)
                 .when(pinned, |this| this.child(Icon::new(Lucide::Pin).xsmall()))
+                .when(settings, |this| {
+                    this.child(Icon::new(IconName::Settings).xsmall().text_color(if dirty {
+                        active_fg
+                    } else {
+                        muted
+                    }))
+                })
                 // A board tile's own tab.
                 .when(from_tile, |this| {
                     this.child(Icon::new(Lucide::LayoutDashboard).xsmall())
@@ -640,14 +723,21 @@ impl Workspace {
                             ))
                             .child(Input::new(&input).appearance(false)),
                     ),
+                    None if minified => this,
                     // A double click on the title edits it.
-                    None => this.child(label.clone()).on_click(cx.listener(
-                        move |this, e: &ClickEvent, window, cx| {
+                    None => this
+                        .child(
+                            div()
+                                .min_w_0()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(label.clone()),
+                        )
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                             if e.click_count() == 2 {
                                 this.rename_tab(id, window, cx);
                             }
-                        },
-                    )),
+                        })),
                 })
                 .context_menu({
                     let weak = weak.clone();
@@ -655,12 +745,62 @@ impl Workspace {
                         tab_menu(menu, id, pinned, bookmarked, has_sql, from_tile, &weak)
                     }
                 });
-            Tab::new()
-                .aria_label(label)
+            let hover_title = label.clone();
+            let element = base::Tab::new(("tab", id.0 as usize))
+                .selected(selected)
+                .accessibility_label(label)
+                .set_position(ix + 1, count)
+                .h_full()
+                .flex()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .when(!selected, |this| this.max_w(max_inactive))
+                .items_center()
+                .gap_1()
+                .map(|this| match (minified, pinned) {
+                    (true, _) => this.px_2(),
+                    (false, true) => this.pl_3().pr_3(),
+                    (false, false) => this.pl_3().pr_1(),
+                })
+                .when(minified, |this| {
+                    this.tooltip(move |window, cx| {
+                        Tooltip::new(hover_title.clone()).build(window, cx)
+                    })
+                })
+                // The group's color under its tabs.
+                .when_some(group.as_ref(), |this, g| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(2.))
+                            .bg(group_color(g.color)),
+                    )
+                })
+                .text_sm()
+                .border_color(border)
+                // One line between two tabs, on the side away from the selected one;
+                // a pixel of padding instead keeps the widths equal.
+                .map(|this| match ix.cmp(&active) {
+                    std::cmp::Ordering::Equal if ix == 0 => this.border_r_1(),
+                    std::cmp::Ordering::Equal => this.border_l_1().border_r_1(),
+                    std::cmp::Ordering::Less if ix == 0 => this.mr(px(1.)),
+                    std::cmp::Ordering::Less => this.border_l_1().mr(px(1.)),
+                    std::cmp::Ordering::Greater => this.border_r_1().ml(px(1.)),
+                })
+                .map(|this| {
+                    if selected {
+                        this.bg(tab_active).text_color(active_fg)
+                    } else {
+                        this.text_color(fg).hover(|s| s.text_color(active_fg))
+                    }
+                })
                 .child(content)
                 // Pinned tabs have no close button; the shortcut and menu still close them.
-                .when(!pinned, |this| {
-                    this.suffix(
+                .when(!pinned && !minified, |this| {
+                    this.child(
                         Button::new(("close-tab", ix))
                             .icon(IconName::Close)
                             .ghost()
@@ -671,6 +811,13 @@ impl Workspace {
                             })),
                     )
                 })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.tabs.set_active(ix);
+                    if let Some(tab) = this.tabs.active().cloned() {
+                        tab.focus(window, cx);
+                    }
+                    cx.notify();
+                }))
                 // Like browsers: closes when released on the tab it was pressed on.
                 .on_mouse_down(
                     MouseButton::Middle,
@@ -683,27 +830,145 @@ impl Workspace {
                             this.close_tab_by_id(id, window, cx);
                         }
                     }),
-                )
-        });
-        TabBar::new("tabs")
-            .children(tabs)
-            .selected_index(self.tabs.active_index())
-            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                this.tabs.set_active(*ix);
-                if let Some(tab) = this.tabs.active().cloned() {
-                    tab.focus(window, cx);
-                }
+                );
+            strip.push(element.into_any_element());
+        }
+        // The selected tab scrolls into view once each time another one is selected,
+        // so the wheel can still move the strip.
+        let active_id = self.tabs.active().map(|t| t.id(cx));
+        if self.tab_strip.revealed.get() != active_id {
+            self.tab_strip.revealed.set(active_id);
+            self.tab_strip.scroll.scroll_to_item(active_child);
+        }
+        let scroll = &self.tab_strip.scroll;
+        h_flex()
+            .id("tabs")
+            .relative()
+            .h(px(32.))
+            .flex_shrink_0()
+            .bg(cx.theme().tokens.tab_bar)
+            // The bar's bottom line, under the tabs: the selected tab covers it.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .size_full()
+                    .border_b_1()
+                    .border_color(border),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_x_hidden()
+                    .child(
+                        h_flex()
+                            .id("tabs-inner")
+                            .h_full()
+                            .overflow_x_scroll()
+                            .lock_scroll_axis()
+                            .track_scroll(scroll)
+                            .children(strip),
+                    )
+                    // Outside the tracked children so tab indices stay unchanged.
+                    .child(base::ScrollableMask::vertical_wheel(scroll)),
+            )
+            .child(
+                div().px_1().child(
+                    Button::new("new-tab")
+                        .icon(IconName::Plus)
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.add_tab("", window, cx);
+                        })),
+                ),
+            )
+    }
+
+    /// A group's chip before its tabs: its name in its color, and what its tabs are
+    /// doing (a spinner while one runs, a dot with a result not looked at yet).
+    /// A click collapses or expands it; its menu ungroups or closes the tabs.
+    fn render_group_chip(
+        &self,
+        group: &TabGroup,
+        color: Hsla,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = group.id;
+        let tabs = self.tabs.group_tabs(id);
+        let queries: Vec<_> = tabs
+            .iter()
+            .filter_map(|&ix| self.tabs.get(ix).and_then(TabItem::query))
+            .map(|t| t.read(cx))
+            .collect();
+        let running = queries.iter().any(|t| t.is_running(cx));
+        let fresh = queries.iter().any(|t| t.has_unseen_result(cx));
+        let background = crate::theme::tint(color, cx.theme().tokens.tab_bar.into(), 0.15);
+        let weak = cx.entity().downgrade();
+        h_flex()
+            .id(("tab-group", id as usize))
+            .test_support()
+            .flex_shrink_0()
+            .h_full()
+            .items_center()
+            .px_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .px_2()
+                    .h(px(20.))
+                    .rounded_md()
+                    .bg(background)
+                    .text_xs()
+                    .text_color(color)
+                    .child(group.name.clone())
+                    .when(group.collapsed, |this| {
+                        this.child(format!("· {}", tabs.len()))
+                    })
+                    .when(running, |this| {
+                        this.child(Spinner::new().xsmall().color(color))
+                    })
+                    .when(!running && fresh, |this| {
+                        this.child(div().size(px(6.)).rounded_full().bg(cx.theme().success))
+                    }),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.tabs.toggle_collapsed(id);
                 cx.notify();
             }))
-            .suffix(
-                Button::new("new-tab")
-                    .icon(IconName::Plus)
-                    .ghost()
-                    .xsmall()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.add_tab("", window, cx);
-                    })),
-            )
+            .context_menu(move |menu, _, _| {
+                let (ungroup, close) = (weak.clone(), weak.clone());
+                menu.item(PopupMenuItem::new("Ungroup").on_click(move |_, _, cx| {
+                    let _ = ungroup.update(cx, |ws, cx| {
+                        ws.tabs.ungroup(id);
+                        cx.notify();
+                    });
+                }))
+                .item(
+                    PopupMenuItem::new("Close group").on_click(move |_, window, cx| {
+                        let _ = close.update(cx, |ws, cx| ws.close_group(id, window, cx));
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Closes all of group `id`'s tabs.
+    pub(super) fn close_group(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let ids: Vec<TabId> = self
+            .tabs
+            .group_tabs(id)
+            .into_iter()
+            .filter_map(|ix| self.tabs.get(ix).map(|t| t.id(cx)))
+            .collect();
+        for tab in ids {
+            self.close_tab_by_id(tab, window, cx);
+        }
     }
 }
 

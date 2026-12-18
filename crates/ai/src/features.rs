@@ -21,7 +21,9 @@ chart. Use it to visualize data, draw a graph, or hand over a finished query.
 - Handing over SQL: propose_sql opens statements in a new tab, not run; the user \
 reviews them and runs them as themselves, and the result stays with them. Every \
 change goes this way (you never run one), only when the user asked for it; and \
-queries the user should run or edit themselves.
+queries the user should run or edit themselves. Several that belong together go in \
+one call (\"queries\") with a \"group\" name: they open side by side as one group in the \
+tab bar, and the same name again adds to it.
 - Charts: \"show\": {{\"chart\": style}} (propose_sql: \"chart\" for a query). \
 Styles: {styles}. {RULES} The series come from the data, so a query needn't know \
 them (e.g. every automation, with its failure rate per day). If the result doesn't \

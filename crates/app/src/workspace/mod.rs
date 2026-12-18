@@ -60,7 +60,6 @@ use gpui_kit::component::{
     notification::Notification,
     resizable::{ResizableState, h_resizable, resizable_panel},
     spinner::Spinner,
-    tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
 };
@@ -106,10 +105,10 @@ use crate::{
     monitor::{self, Monitor},
     palette::{self, PaletteAction, PaletteKind},
     query_router::{QueryRouter, RunningQuery},
-    query_tab::{QueryTab, TabEvent},
+    query_tab::{QueryTab, TabEvent, TabOrigin},
     result_view::CellValue,
     settings,
-    tabs::{TabItem, Tabs},
+    tabs::{TabGroup, TabItem, Tabs},
     ui::{TEXT_WIDTH, TextCard},
 };
 
@@ -204,6 +203,7 @@ pub struct Workspace {
     db_tabs: database_tabs::DatabaseTabs,
     /// A tab's title being edited in the tab bar.
     renaming: Option<tabs::Renaming>,
+    tab_strip: tabs::TabStrip,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _pump: Task<()>,
@@ -344,6 +344,7 @@ impl Workspace {
             perf_checks: perf_boards::PerfChecks::default(),
             db_tabs: database_tabs::DatabaseTabs::default(),
             renaming: None,
+            tab_strip: tabs::TabStrip::default(),
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![
                 search_sub,
@@ -551,7 +552,7 @@ impl Render for Workspace {
                     .min_w_0()
                     // No tab bar without tabs: the empty state fills the area.
                     .when(!self.tabs.is_empty(), |this| {
-                        this.child(self.render_tabs(cx))
+                        this.child(self.render_tabs(window, cx))
                     })
                     .child(match active {
                         Some(tab) => {

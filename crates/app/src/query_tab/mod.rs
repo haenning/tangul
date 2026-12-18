@@ -115,8 +115,23 @@ pub struct BoardTile {
 /// question for the assistant.
 pub type QuestionCheck = Rc<dyn Fn(&str, ConnId, &dyn Dialect, &App) -> bool>;
 
+/// Who opened a query tab, shown by its icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabOrigin {
+    #[default]
+    User,
+    /// An MCP client (a proposal or a result it showed).
+    Mcp,
+    /// The in-app assistant.
+    Assistant,
+}
+
 pub struct QueryTab {
     pub id: TabId,
+    pub origin: TabOrigin,
+    /// [`ResultView::runs_done`] when the tab was last selected: a run over since
+    /// then is a result not looked at yet.
+    seen_runs: std::cell::Cell<u64>,
     pub title: SharedString,
     /// The connection it runs against, shared with the workspace and other tabs.
     pub conn: Option<Entity<Connection>>,
@@ -185,6 +200,8 @@ impl QueryTab {
         ];
         Self {
             id,
+            origin: TabOrigin::default(),
+            seen_runs: std::cell::Cell::new(0),
             title: format!("Query {}", id.0).into(),
             _conn_changes: conn.as_ref().map(|c| cx.observe(c, |_, _, cx| cx.notify())),
             hinting: sql.is_empty(),
@@ -321,6 +338,17 @@ impl QueryTab {
 
     pub fn is_running(&self, cx: &App) -> bool {
         self.results.read(cx).running().is_some()
+    }
+
+    /// A run is over that the tab hasn't been selected since.
+    pub fn has_unseen_result(&self, cx: &App) -> bool {
+        let results = self.results.read(cx);
+        results.running().is_none() && results.runs_done() > self.seen_runs.get()
+    }
+
+    /// The tab is selected: what it shows now has been seen.
+    pub fn mark_seen(&self, cx: &App) {
+        self.seen_runs.set(self.results.read(cx).runs_done());
     }
 
     /// A run is over and its result is shown ([`ResultView::finished`]).
