@@ -28,6 +28,7 @@ mod safety;
 mod scheduled;
 mod schema;
 mod sidebar;
+mod snippets;
 mod tab_values;
 mod tabs;
 #[cfg(test)]
@@ -98,7 +99,7 @@ use crate::{
     OpenSettings, OpenSqliteFile, PrevSidebarPanel, RunAll, ToggleRightSidebar, ToggleSidebar,
     assets::Lucide,
     bookmark_form::BookmarkForm,
-    completion::{Snippets, SqlCompletion},
+    completion::{MenuState, SqlCompletion},
     connection::{ConnStatus, Connection},
     connection_form::{ConnectionForm, FormMode, FormOutput, file_database},
     file_tab::{FileKind, FileTab},
@@ -267,7 +268,10 @@ impl Workspace {
                 cx.notify();
             }
         };
+        let snippet_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search snippets"));
         let bookmark_sub = cx.subscribe(&bookmark_search, redraw);
+        let snippet_sub = cx.subscribe(&snippet_search, redraw);
         let schema_sub = cx.subscribe(&schema_search, redraw);
         let left = Sidebar::new(Panel::LEFT, true, SIDEBAR_WIDTH_SETTING, &data.local);
         let right = Sidebar::new(
@@ -310,6 +314,7 @@ impl Workspace {
                 assistant,
                 schema: SchemaTree::new(schema_search),
                 bookmark_search,
+                snippet_search,
                 history: HistoryList {
                     search: history_search,
                     sources: Vec::new(),
@@ -349,6 +354,7 @@ impl Workspace {
             _subscriptions: vec![
                 search_sub,
                 bookmark_sub,
+                snippet_sub,
                 schema_sub,
                 settings_sub,
                 appearance_sub,
@@ -358,6 +364,7 @@ impl Workspace {
             ],
             _pump: pump,
         };
+        this.reload_snippets();
         // Reopen the connection used last (else the first one) right away.
         let last = this.data.local.setting(tangul_data::local::LAST_USER);
         let start = last

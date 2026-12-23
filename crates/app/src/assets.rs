@@ -54,6 +54,7 @@ gpui_kit::assets::icon_assets!(
         Sigma,
         SlidersHorizontal,
         SquareArrowOutUpRight,
+        SquareSlash,
         Star,
         StarFill,
         Table,

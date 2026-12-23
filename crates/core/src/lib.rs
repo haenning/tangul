@@ -8,6 +8,7 @@ pub mod llm;
 pub mod pinned;
 mod profile;
 mod result;
+pub mod snippet;
 pub mod usage;
 
 pub use profile::*;

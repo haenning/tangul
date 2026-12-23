@@ -27,9 +27,9 @@ use tangul_core::{ConnId, QueryId, ResultSet, TabId};
 use tangul_engine::{Command, EngineHandle, Problem, QueryEvent, QueryOutput};
 
 use crate::{
-    BookmarkQuery, FormatQuery, RunAll, RunQuery, SaveFile,
+    BookmarkQuery, FormatQuery, RunAll, RunQuery, SaveFile, SaveSnippet,
     assets::Lucide,
-    completion::Snippets,
+    completion::MenuState,
     connection::{ConnStatus, Connection},
     notes::Overlay,
     result_view::{CellValue, ResultEvent, ResultView},
@@ -60,6 +60,9 @@ pub enum TabEvent {
     },
     /// The user wants to save the editor's SQL as a bookmark.
     Bookmark(String),
+    /// The user wants to save this SQL (the selection or the statement under the
+    /// cursor) as a snippet.
+    SaveSnippet(String),
     /// Save the query and the chart shown to the tab's board tile.
     SaveToBoard,
     /// Open (and run) a query for rows related to the selected ones, on this tab's
@@ -286,10 +289,10 @@ impl QueryTab {
     pub fn set_completion(
         &self,
         provider: Rc<dyn CompletionProvider>,
-        snippets: Snippets,
+        menu: MenuState,
         cx: &mut App,
     ) {
-        SqlEditor::set_completion(&self.editor, provider, snippets, cx);
+        SqlEditor::set_completion(&self.editor, provider, menu, cx);
     }
 
     pub fn set_question_check(&mut self, check: QuestionCheck) {
@@ -480,6 +483,30 @@ impl QueryTab {
         }
     }
 
+    /// "Save as Snippet…": what ⌘↵ would take (the selection, else the statement
+    /// under the cursor; without a connection the whole text).
+    fn save_snippet(&mut self, _: &SaveSnippet, _: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let sql = match self.conn.as_ref().map(|c| c.read(cx).dialect()) {
+            Some(dialect) => editor.run_text(dialect, cx),
+            None => Some(editor.text(cx)),
+        };
+        if let Some(sql) = sql.filter(|s| !s.trim().is_empty()) {
+            cx.emit(TabEvent::SaveSnippet(sql.trim().to_string()));
+        }
+    }
+
+    /// Puts `snippet` in at the cursor, as `/name` would.
+    pub fn insert_snippet(
+        &mut self,
+        snippet: &tangul_core::snippet::Snippet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor
+            .update(cx, |e, cx| e.insert_snippet(snippet, window, cx));
+    }
+
     /// Called by the workspace once the query was sent to the engine.
     pub fn started(&mut self, query: QueryId, sql: &str, cx: &mut Context<Self>) {
         self.editor.update(cx, |e, cx| e.started(sql, cx));
@@ -605,18 +632,18 @@ impl QueryTab {
     }
 
     /// Inserts `text` at the cursor in one edit, as a chosen menu item does, with
-    /// `snippets` as the last menu's items (tests).
+    /// `menu` as the last menu's items (tests).
     #[cfg(test)]
     pub fn insert_item(
         tab: &Entity<Self>,
         text: &str,
-        snippets: Vec<(String, usize)>,
+        menu: Vec<(String, usize)>,
         window: &mut Window,
         cx: &mut App,
     ) {
         let editor = tab.read(cx).editor.read(cx);
         let state = editor.state.clone();
-        editor.snippets.set(snippets);
+        editor.menu.set(menu);
         state.update(cx, |e, cx| {
             let end = e.value().len();
             e.set_selected_range(end..end, cx);
@@ -891,6 +918,7 @@ impl Render for QueryTab {
             .on_action(cx.listener(Self::run))
             .on_action(cx.listener(Self::run_all))
             .on_action(cx.listener(Self::bookmark))
+            .on_action(cx.listener(Self::save_snippet))
             .on_action(cx.listener(Self::format))
             .on_action(cx.listener(Self::save_to_board))
             .child(self.render_toolbar(cx))
@@ -909,6 +937,13 @@ impl Render for QueryTab {
                                 .child(
                                     div()
                                         .key_context("QueryEditor")
+                                        .capture_key_down(cx.listener(
+                                            |tab, ev: &KeyDownEvent, _, cx| {
+                                                if ev.keystroke.key == "escape" {
+                                                    tab.editor.read(cx).drop_slash();
+                                                }
+                                            },
+                                        ))
                                         .relative()
                                         .size_full()
                                         .overflow_hidden()

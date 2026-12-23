@@ -10,6 +10,7 @@ mod favorites;
 mod history;
 mod kv;
 mod schema_cache;
+mod snippets;
 mod usage;
 
 use std::path::Path;
@@ -160,6 +161,16 @@ const MIGRATIONS: &[&str] = &[
         message TEXT NOT NULL,
         PRIMARY KEY (chat_id, seq)
     );",
+    // `database_id IS NULL` can't be unique in SQLite: '' stands for it there.
+    "CREATE TABLE snippets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        sql TEXT NOT NULL,
+        database_id TEXT
+    );
+    CREATE UNIQUE INDEX snippets_name ON snippets (ifnull(database_id, ''), name);",
+    snippets::FIRST,
 ];
 
 pub struct Local {
@@ -188,7 +199,7 @@ impl Local {
     }
 
     /// Deletes everything kept for a database and its users, in one transaction:
-    /// history, learned usage, favorites, bookmarks (with their schedules), the
+    /// history, learned usage, favorites, bookmarks (with their schedules), snippets, the
     /// assistant's chats about it, pinned tabs, cached schemas, and the last user if
     /// it was one of them. Returns the ids of the deleted bookmarks (their runs live
     /// in `metrics.db`). The audit log stays.
@@ -204,6 +215,7 @@ impl Local {
             "DELETE FROM usage WHERE database_id = ?1",
             "DELETE FROM favorites WHERE database_id = ?1",
             "DELETE FROM bookmarks WHERE database_id = ?1",
+            "DELETE FROM snippets WHERE database_id = ?1",
             "DELETE FROM chat_messages
              WHERE chat_id IN (SELECT id FROM chats WHERE database_id = ?1)",
             "DELETE FROM chats WHERE database_id = ?1",

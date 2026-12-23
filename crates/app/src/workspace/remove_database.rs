@@ -151,6 +151,7 @@ impl Workspace {
             );
         }
         self.knowledge.forget_database(id);
+        self.reload_snippets();
         self.ai_problems.remove(id);
         if self
             .board_asked

@@ -24,19 +24,22 @@ impl Workspace {
             .map(|t| (t.name.clone(), t.mode))
             .collect();
         let chosen = settings::current(cx).theme.clone();
-        let groups = palette::groups(&bookmarks, &history, &themes, &chosen);
+        let snippets =
+            tangul_core::snippet::for_database(&self.data.local.snippets(), db.as_deref());
+        let groups = palette::groups(&bookmarks, &snippets, &history, &themes, &chosen);
         let list = cx.new(|cx| CommandState::new(window, cx));
         let workspace = cx.entity().downgrade();
         window.open_dialog(cx, {
             let list = list.clone();
             move |dialog, _, _| {
                 let mut command = PaletteList::new(&list)
-                    .placeholder("Search commands, bookmarks and history")
+                    .placeholder("Search commands, bookmarks, snippets and history")
                     .bordered(false);
                 for group in &groups {
                     let icon = || match group.kind {
                         PaletteKind::Command => Icon::new(IconName::Settings),
                         PaletteKind::Bookmark => Icon::new(Lucide::Bookmark),
+                        PaletteKind::Snippet => Icon::new(Lucide::SquareSlash),
                         PaletteKind::History => Icon::new(Lucide::RotateCcwClock),
                     };
                     command = command.group(CommandGroup::new().label(group.label).items(
@@ -117,6 +120,7 @@ impl Workspace {
                 }
             }
             PaletteAction::Bookmark(id) => self.open_bookmark(&id, false, window, cx),
+            PaletteAction::Snippet(id) => self.insert_snippet(&id, window, cx),
             PaletteAction::History(sql) => self.open_sql("History", &sql, window, cx),
             PaletteAction::Appearance(a) => {
                 let result = settings::set_value(&["theme", "appearance"], a.key().into(), cx);

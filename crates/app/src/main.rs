@@ -17,6 +17,7 @@ mod query_router;
 mod query_tab;
 mod result_view;
 mod settings;
+mod snippet_form;
 mod syntax;
 mod tabs;
 mod theme;
@@ -43,6 +44,7 @@ actions!(
         ClearMark,
         ToggleRightSidebar,
         BookmarkQuery,
+        SaveSnippet,
         SaveFile,
         NewTab,
         CloseTab,

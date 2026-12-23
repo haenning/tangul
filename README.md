@@ -50,10 +50,12 @@ and stays out of your way.
 - **History and bookmarks.** Every run is kept locally and searchable. Queries you
   repeat get a hint to bookmark them, and a bookmarked query shows its name when it
   runs.
+- **Snippets.** Type `/` and a name to insert a piece of SQL you saved (Edit → Save as
+  Snippet…); `$0` in it marks where the cursor lands.
 - **Watch a query over time.** Schedule a bookmarked query (every 5 minutes up to once
   a day) and tangul runs it quietly in the background, read-only, and charts how long
   it took and how many rows it returned.
-- **Command palette** (⌘⇧P) for bookmarks, history and settings.
+- **Command palette** (⌘⇧P) for bookmarks, snippets, history and settings.
 
 ## Investigate with AI
 

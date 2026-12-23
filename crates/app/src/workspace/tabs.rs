@@ -29,14 +29,14 @@ impl Workspace {
         let conn = self.active_user.as_deref().and_then(|p| self.tab_conn(p));
         let engine = self.engine.clone();
         let tab = cx.new(|cx| QueryTab::new(id, conn, sql, engine, window, cx));
-        let snippets = Snippets::default();
+        let menu = MenuState::default();
         let provider = Rc::new(SqlCompletion {
             knowledge: self.knowledge.clone(),
             tab: tab.downgrade(),
-            snippets: snippets.clone(),
+            menu: menu.clone(),
             looks: self.quick_looks.requests(),
         });
-        tab.update(cx, |t, cx| t.set_completion(provider, snippets, cx));
+        tab.update(cx, |t, cx| t.set_completion(provider, menu, cx));
         let check = self.question_check();
         tab.update(cx, |t, _| t.set_question_check(check));
         let events = cx.subscribe_in(&tab, window, Self::on_tab_event);
@@ -446,6 +446,7 @@ impl Workspace {
                 let existing = tab.read(cx).bookmark_id.clone();
                 self.open_bookmark_dialog(existing, sql.clone(), Some(tab.clone()), window, cx);
             }
+            TabEvent::SaveSnippet(sql) => self.open_snippet_dialog(None, sql.clone(), window, cx),
             TabEvent::Refine { sql, append } => self.execute_derived(tab, sql, *append, cx),
             TabEvent::OpenTable { schema, table } => {
                 // On the tab's connection, like related rows.
