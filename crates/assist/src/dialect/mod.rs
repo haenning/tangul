@@ -13,6 +13,7 @@ mod sqlite;
 use tangul_core::DriverKind;
 
 use crate::lexer::Lexing;
+use crate::vector::{Metric, VectorType};
 
 /// The dialect of a database.
 pub fn dialect_for(kind: DriverKind) -> &'static dyn Dialect {
@@ -179,6 +180,32 @@ pub trait Dialect: Sync {
     /// why not now.
     fn perf_boards(&self, _facts: &crate::perf::Facts) -> Vec<crate::perf::Offer> {
         Vec::new()
+    }
+
+    /// The vector type `data_type` is (as the server spells it), `None` for any
+    /// other type or where the database has no vectors.
+    fn vector_type(&self, _data_type: &str) -> Option<VectorType> {
+        None
+    }
+
+    /// The operator ordering by `metric` (`<=>`), where the database has one.
+    fn distance_operator(&self, _metric: Metric) -> Option<&'static str> {
+        None
+    }
+
+    /// The distance an index with this operator class orders by.
+    fn opclass_metric(&self, _opclass: &str) -> Option<Metric> {
+        None
+    }
+
+    /// A vector column's profile: rows, NULLs, dimensions, norms, duplicates.
+    fn vector_profile_sql(&self, _table: &str, _column: &str, _ty: VectorType) -> Option<String> {
+        None
+    }
+
+    /// `table` as a `FROM` item that reads about `percent` of its rows at random.
+    fn table_sample(&self, _table: &str, _percent: f64) -> Option<String> {
+        None
     }
 }
 
@@ -432,6 +459,83 @@ mod tests {
         // MariaDB: no cost.
         assert_eq!(my.plan_cost(r#"{"query_block": {"select_id": 1}}"#), None);
         assert_eq!(dialect_for(DriverKind::Sqlite).plan_cost(plan), None);
+    }
+
+    #[test]
+    fn vectors() {
+        use crate::vector::{Metric, VectorKind, VectorType};
+        let pg = dialect_for(DriverKind::Postgres);
+        let ty = |kind, dims| Some(VectorType { kind, dims });
+        assert_eq!(
+            pg.vector_type("vector(1536)"),
+            ty(VectorKind::Dense, Some(1536))
+        );
+        assert_eq!(
+            pg.vector_type("extensions.halfvec(3)"),
+            ty(VectorKind::Half, Some(3))
+        );
+        assert_eq!(pg.vector_type("SPARSEVEC"), ty(VectorKind::Sparse, None));
+        for other in [
+            "integer",
+            "vector(x)",
+            "vectors(3)",
+            "tsvector",
+            "bit(8)",
+            "vector(3",
+        ] {
+            assert_eq!(pg.vector_type(other), None, "{other}");
+        }
+        assert_eq!(
+            pg.opclass_metric("halfvec_cosine_ops"),
+            Some(Metric::Cosine)
+        );
+        assert_eq!(pg.opclass_metric("vector_ip_ops"), Some(Metric::Inner));
+        assert_eq!(pg.opclass_metric("vector_ops"), None);
+        assert_eq!(pg.opclass_metric("int4_ops"), None);
+        let dense = pg.vector_profile_sql(
+            "t",
+            "e",
+            VectorType {
+                kind: VectorKind::Dense,
+                dims: None,
+            },
+        );
+        assert!(dense.unwrap().contains("vector_norm(e)"));
+        let sparse = pg
+            .vector_profile_sql(
+                "t",
+                "e",
+                VectorType {
+                    kind: VectorKind::Sparse,
+                    dims: None,
+                },
+            )
+            .unwrap();
+        assert!(sparse.contains("l2_norm(e)") && !sparse.contains("vector_dims"));
+        assert_eq!(
+            pg.table_sample("t", 0.123456),
+            Some("t TABLESAMPLE BERNOULLI (0.1235)".into())
+        );
+        assert_eq!(
+            pg.table_sample("t", 500.0),
+            Some("t TABLESAMPLE BERNOULLI (100)".into())
+        );
+        for kind in [DriverKind::Mysql, DriverKind::Sqlite] {
+            let d = dialect_for(kind);
+            assert_eq!(d.vector_type("vector(3)"), None);
+            assert!(
+                Metric::ALL
+                    .iter()
+                    .all(|&m| d.distance_operator(m).is_none())
+            );
+            assert_eq!(d.opclass_metric("vector_l2_ops"), None);
+            assert_eq!(d.table_sample("t", 1.0), None);
+            let ty = VectorType {
+                kind: VectorKind::Dense,
+                dims: None,
+            };
+            assert_eq!(d.vector_profile_sql("t", "e", ty), None);
+        }
     }
 
     #[test]

@@ -355,6 +355,7 @@ fn list_indexes(conn: &Connection) -> Result<Vec<IndexInfo>> {
                     .filter(|_| partial)
                     .and_then(|s| after_keyword(&s, " WHERE ")),
                 method: None,
+                opclasses: Vec::new(),
             });
         }
     }

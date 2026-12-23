@@ -860,6 +860,185 @@ async fn postgres() {
     h.run(TabId(1), "DROP FUNCTION tangul_ai_sneak()").await;
     lock_wait_checks(&mut h).await;
     common_values_checks(&mut h, cfg_reader).await;
+    vector_checks(&mut h).await;
+}
+
+/// pgvector (`tangul_assist::vector`): the catalog reports vector columns and the
+/// operator classes of their indexes; the generated SQL (similar rows, the
+/// profile, the distance plot) runs as the user and gives what the app computes;
+/// the similar rows' query uses the HNSW index, and the index check knows which
+/// distance it serves. `halfvec` and `sparsevec` where the extension has them (0.7).
+async fn vector_checks(h: &mut Harness) {
+    use tangul_assist::vector::{self, Metric, Plot, Reference, Target};
+    let d = tangul_assist::dialect::dialect_for(DriverKind::Postgres);
+    let tab = TabId(16);
+    h.set(false, None);
+    let setup = "DROP SCHEMA IF EXISTS tangul_vec_test CASCADE; \
+         CREATE EXTENSION IF NOT EXISTS vector; \
+         CREATE SCHEMA tangul_vec_test; \
+         CREATE TABLE tangul_vec_test.docs (id INT PRIMARY KEY, e vector(3)); \
+         INSERT INTO tangul_vec_test.docs \
+           SELECT g, ARRAY[g, g % 7, 1]::real[]::vector FROM generate_series(1, 300) g; \
+         INSERT INTO tangul_vec_test.docs VALUES (301, NULL); \
+         CREATE INDEX docs_e ON tangul_vec_test.docs USING hnsw (e vector_cosine_ops)";
+    assert_eq!(h.run(tab, setup).await.error, None);
+    let version = h
+        .run(
+            tab,
+            "SELECT extversion FROM pg_extension WHERE extname = 'vector'",
+        )
+        .await;
+    let version = version.result.unwrap().cell(0, 0).unwrap().to_string();
+    let part = |i: usize| {
+        version
+            .split('.')
+            .nth(i)
+            .and_then(|p| p.parse::<u32>().ok())
+    };
+    let newer = (part(0), part(1)) >= (Some(0), Some(7));
+    if newer {
+        let more = "ALTER TABLE tangul_vec_test.docs ADD h halfvec(3), ADD s sparsevec(5); \
+             UPDATE tangul_vec_test.docs SET h = e::halfvec, s = '{1:1,4:2}/5'";
+        assert_eq!(h.run(tab, more).await.error, None);
+    }
+
+    h.engine.send(Command::RefreshSchema { conn: h.conn });
+    let info = loop {
+        if let Event::Schema {
+            result,
+            complete: true,
+            ..
+        } = h.next().await
+        {
+            let info = result.expect("schema failed");
+            if info
+                .columns
+                .iter()
+                .any(|c| c.schema == "tangul_vec_test" && c.name == "e")
+            {
+                break info;
+            }
+        }
+    };
+    let ty = |name: &str| {
+        let c = info
+            .columns
+            .iter()
+            .find(|c| c.schema == "tangul_vec_test" && c.name == name);
+        d.vector_type(&c.unwrap().data_type)
+    };
+    assert_eq!(ty("e").unwrap().dims, Some(3));
+    assert_eq!(ty("id"), None);
+    if newer {
+        assert_eq!(ty("h").unwrap().kind, vector::VectorKind::Half);
+        assert_eq!(ty("s").unwrap().kind, vector::VectorKind::Sparse);
+    }
+    let index = info.indexes.iter().find(|i| i.name == "docs_e").unwrap();
+    assert_eq!(index.opclasses, ["vector_cosine_ops"]);
+    let pk = info.indexes.iter().find(|i| i.name == "docs_pkey").unwrap();
+    assert_eq!(pk.opclasses, ["int4_ops"]);
+    let schema = tangul_assist::schema::SchemaIndex::new(info, d, Some("public".into()));
+    let docs = ("tangul_vec_test", "docs");
+    assert_eq!(
+        vector::default_metric(d, Some(&schema), docs, "e"),
+        Some(Metric::Cosine)
+    );
+    let warned = "SELECT * FROM tangul_vec_test.docs ORDER BY e <-> '[1,1,1]' LIMIT 3";
+    assert_eq!(vector::index_warnings(warned, &schema).len(), 1);
+
+    let target = Target {
+        table: "tangul_vec_test.docs".into(),
+        column: "e".into(),
+        name: "e".into(),
+        reference: Reference::Row("\"id\" = 7".into()),
+    };
+    // The nearest first, the row itself among them, with the distance the app
+    // computes from the vectors.
+    let similar = vector::similar_sql(d, &target, Metric::L2, 5).unwrap();
+    let out = h.run(tab, &similar).await;
+    assert_eq!(out.error, None, "{similar}");
+    let rows = out.result.unwrap();
+    assert_eq!(rows.row_count(), 5);
+    assert_eq!(rows.columns()[0].name, "distance");
+    assert_eq!(rows.cell(0, 0), Some("0"));
+    let e = rows.columns().iter().position(|c| c.name == "e").unwrap();
+    let seven = vector::parse(rows.cell(0, e).unwrap()).unwrap();
+    for r in 0..5 {
+        let v = vector::parse(rows.cell(r, e).unwrap()).unwrap();
+        let theirs: f64 = rows.cell(r, 0).unwrap().parse().unwrap();
+        let ours = Metric::L2.between(&seven, &v).unwrap();
+        assert!((theirs - ours).abs() < 1e-4, "{theirs} vs {ours}");
+    }
+    // The index serves the subquery's vector (a plan only; the table is small).
+    let cosine = vector::similar_sql(d, &target, Metric::Cosine, 5).unwrap();
+    h.run(tab, "SET enable_seqscan = off").await;
+    let plan = h
+        .run(tab, &format!("EXPLAIN {cosine}"))
+        .await
+        .result
+        .unwrap();
+    let plan: Vec<&str> = (0..plan.row_count())
+        .filter_map(|r| plan.cell(r, 0))
+        .collect();
+    assert!(plan.iter().any(|l| l.contains("docs_e")), "{plan:?}");
+    h.run(tab, "RESET enable_seqscan").await;
+
+    let columns: &[(&str, vector::VectorKind)] = if newer {
+        &[
+            ("e", vector::VectorKind::Dense),
+            ("h", vector::VectorKind::Half),
+            ("s", vector::VectorKind::Sparse),
+        ]
+    } else {
+        &[("e", vector::VectorKind::Dense)]
+    };
+    for &(column, kind) in columns {
+        let ty = vector::VectorType { kind, dims: None };
+        let sql = d
+            .vector_profile_sql("tangul_vec_test.docs", column, ty)
+            .unwrap();
+        let out = h.run(tab, &sql).await;
+        assert_eq!(out.error, None, "{sql}");
+        let p = out.result.unwrap();
+        let get = |name: &str| {
+            let c = p.columns().iter().position(|c| c.name == name).unwrap();
+            p.cell(0, c).map(String::from)
+        };
+        assert_eq!(get("rows").as_deref(), Some("301"));
+        assert_eq!(
+            get("nulls").as_deref(),
+            Some(if column == "s" { "0" } else { "1" })
+        );
+        assert_eq!(get("normalized").as_deref(), Some("f"));
+        if kind != vector::VectorKind::Sparse {
+            assert_eq!(get("max_dims").as_deref(), Some("3"));
+        }
+        // `s` is the same everywhere.
+        let dupes = if column == "s" { "300" } else { "0" };
+        assert_eq!(get("duplicates").as_deref(), Some(dupes), "{column}");
+    }
+
+    // The plot: the neighbors, then the sample (the small table whole, a large one
+    // as about its share).
+    let keys = ["\"id\"".to_string()];
+    for rows in [Some(301), Some(100_000)] {
+        let sql = vector::plot_sql(d, &target, Metric::Cosine, &keys, rows).unwrap();
+        let out = h.run(tab, &sql).await;
+        assert_eq!(out.error, None, "{sql}");
+        let result = out.result.unwrap();
+        let plot = Plot::read(&sql, &result).unwrap();
+        assert_eq!(plot.metric, Some(Metric::Cosine));
+        let neighbors = plot.points.iter().filter(|p| p.neighbor).count();
+        assert_eq!(neighbors, vector::PLOT_NEIGHBORS);
+        let sample = plot.points.len() - neighbors;
+        if rows == Some(301) {
+            assert_eq!(sample, 300, "{sql}");
+        } else {
+            assert!(sample < 300, "{sample}");
+        }
+        assert_eq!(result.columns()[2].name, "id");
+    }
+    h.run(tab, "DROP SCHEMA tangul_vec_test CASCADE").await;
 }
 
 /// The statistics' common values (what `schema_slice` matches words against): read

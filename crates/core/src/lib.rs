@@ -145,6 +145,10 @@ pub struct IndexInfo {
     pub predicate: Option<String>,
     /// `btree`, `gin`, `hash`, … where the server tells.
     pub method: Option<String>,
+    /// The operator class of each key column (`vector_cosine_ops`), in index
+    /// order, where the server tells (Postgres); empty otherwise.
+    #[serde(default)]
+    pub opclasses: Vec<String>,
 }
 
 /// A check constraint.

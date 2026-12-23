@@ -2,6 +2,7 @@ use tangul_core::DriverKind;
 
 use crate::lexer::Lexing;
 use crate::perf::{Facts, Offer};
+use crate::vector::{Metric, VectorKind, VectorType};
 
 use super::{AI_CONNECTION_LIMIT, Dialect, Namespace, Syntax, Upsert, quote_ident};
 
@@ -309,6 +310,76 @@ impl Dialect for Postgres {
 
     fn perf_boards(&self, facts: &Facts) -> Vec<Offer> {
         perf::boards(facts)
+    }
+
+    fn vector_type(&self, data_type: &str) -> Option<VectorType> {
+        // `extensions.vector(3)` where the extension's schema isn't on the path.
+        let t = data_type.trim().to_ascii_lowercase();
+        let t = match t.split_once('(') {
+            Some((name, _)) => &t[name.rfind('.').map_or(0, |i| i + 1)..],
+            None => &t[t.rfind('.').map_or(0, |i| i + 1)..],
+        };
+        let (name, dims) = match t.split_once('(') {
+            Some((name, rest)) => (name, Some(rest.strip_suffix(')')?.trim().parse().ok()?)),
+            None => (t, None),
+        };
+        let kind = match name.trim() {
+            "vector" => VectorKind::Dense,
+            "halfvec" => VectorKind::Half,
+            "sparsevec" => VectorKind::Sparse,
+            _ => return None,
+        };
+        Some(VectorType { kind, dims })
+    }
+
+    fn distance_operator(&self, metric: Metric) -> Option<&'static str> {
+        Some(match metric {
+            Metric::L2 => "<->",
+            Metric::Inner => "<#>",
+            Metric::Cosine => "<=>",
+            Metric::L1 => "<+>",
+        })
+    }
+
+    fn opclass_metric(&self, opclass: &str) -> Option<Metric> {
+        let rest = ["vector_", "halfvec_", "sparsevec_"]
+            .iter()
+            .find_map(|p| opclass.strip_prefix(p))?;
+        Some(match rest {
+            "l2_ops" => Metric::L2,
+            "ip_ops" => Metric::Inner,
+            "cosine_ops" => Metric::Cosine,
+            "l1_ops" => Metric::L1,
+            _ => return None,
+        })
+    }
+
+    fn vector_profile_sql(&self, table: &str, column: &str, ty: VectorType) -> Option<String> {
+        let c = column;
+        let norm = match ty.kind {
+            VectorKind::Dense => format!("vector_norm({c})"),
+            VectorKind::Half | VectorKind::Sparse => format!("l2_norm({c})"),
+        };
+        // A sparse vector's dimensions are its type's.
+        let dims = match ty.kind {
+            VectorKind::Sparse => String::new(),
+            _ => format!(
+                "  min(vector_dims({c})) AS min_dims,\n  max(vector_dims({c})) AS max_dims,\n"
+            ),
+        };
+        Some(format!(
+            "-- Profile of the vectors in {c}: normalized when every norm is 1\n\
+             SELECT\n  count(*) AS rows,\n  count(*) - count({c}) AS nulls,\n{dims}  \
+             round(min({norm})::numeric, 4) AS min_norm,\n  \
+             round(max({norm})::numeric, 4) AS max_norm,\n  \
+             coalesce(bool_and(abs({norm} - 1) < 0.001), false) AS normalized,\n  \
+             count({c}) - count(DISTINCT {c}) AS duplicates\nFROM {table}"
+        ))
+    }
+
+    fn table_sample(&self, table: &str, percent: f64) -> Option<String> {
+        let percent = (percent.clamp(0.0001, 100.0) * 10_000.0).round() / 10_000.0;
+        Some(format!("{table} TABLESAMPLE BERNOULLI ({percent})"))
     }
 
     fn explain_sql(&self, sql: &str) -> Option<String> {

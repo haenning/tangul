@@ -353,7 +353,10 @@ impl PgSession {
             "SELECT n.nspname, c.relname, ic.relname, i.indisunique, i.indisprimary, \
                pg_get_expr(i.indpred, i.indrelid), am.amname, \
                (SELECT string_agg(pg_get_indexdef(i.indexrelid, k, true), chr(31) ORDER BY k) \
-                  FROM generate_series(1, i.indnkeyatts) k) \
+                  FROM generate_series(1, i.indnkeyatts) k), \
+               (SELECT string_agg(o.opcname, chr(31) ORDER BY k) \
+                  FROM generate_series(0, i.indnkeyatts - 1) k \
+                  JOIN pg_opclass o ON o.oid = i.indclass[k]) \
              FROM pg_index i \
              JOIN pg_class ic ON ic.oid = i.indexrelid \
              JOIN pg_class c ON c.oid = i.indrelid \
@@ -375,6 +378,7 @@ impl PgSession {
                 predicate: opt(r, 5).map(|p| unwrap_parens(&p).to_string()),
                 method: opt(r, 6),
                 columns: list(r, 7),
+                opclasses: list(r, 8),
             })
             .collect())
     }

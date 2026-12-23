@@ -17,7 +17,9 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   editing content-blocking rules: `ai_rules`; the performance boards' templates:
   `perf`, their SQL per database in `dialect/<db>/perf.rs`, offered by what the server
   has; links in results, web addresses and column extensions: `links`; the `/name` of a
-  snippet being typed and what replaces it: `snippets`); put testable
+  snippet being typed and what replaces it: `snippets`; stored vectors (pgvector): read,
+  compared, the SQL to look at them and distance queries their index can't serve:
+  `vector`); put testable
   logic here
 - `crates/tunnel`: SSH tunnels
 - `crates/data`: everything stored on disk, no UI (profiles; their secrets in one

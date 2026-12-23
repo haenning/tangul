@@ -485,6 +485,7 @@ impl MysqlSession {
                     columns: vec![column],
                     predicate: None,
                     method: method.map(|m| m.to_lowercase()),
+                    opclasses: Vec::new(),
                 }),
             }
         }
