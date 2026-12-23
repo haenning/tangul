@@ -16,6 +16,7 @@ gpui_kit::assets::icon_assets!(
         ArrowRightLeft,
         ArrowRightToLine,
         Bookmark,
+        Bot,
         Braces,
         ChartArea,
         ChartColumn,

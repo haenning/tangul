@@ -1596,6 +1596,7 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
         sql: sql.into(),
         title: None,
         chart: None,
+        group: None,
     });
     cx.run_until_parked();
     step(handle, cx, |_, cx| {
@@ -1619,6 +1620,7 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
         chart: Some(tangul_ai::ChartRequest {
             style: tangul_core::chart::ChartStyle::Bars,
         }),
+        group: None,
     });
     cx.run_until_parked();
     step(handle, cx, |_, cx| {
@@ -1631,6 +1633,75 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
             Some(tangul_core::chart::ChartStyle::Bars)
         );
     });
+}
+
+#[gpui_kit::test]
+fn proposals_of_one_group_stand_together_and_collapse(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let sink = step(handle, cx, |_, cx| {
+        workspace.update(cx, |ws, cx| {
+            shop_for_the_assistant(ws, cx);
+            ws.ai_proposals(cx)
+        })
+    });
+    let proposal = |title: &str, group: Option<&str>| tangul_ai::SqlProposal {
+        connection: "shop".into(),
+        user: "app".into(),
+        sql: "SELECT 1".into(),
+        title: Some(title.into()),
+        chart: None,
+        group: group.map(Into::into),
+    };
+    // A later batch of the same name joins the open group, after its tabs.
+    sink(proposal("A", Some("Clean up")));
+    sink(proposal("B", Some("Clean up")));
+    sink(proposal("C", None));
+    sink(proposal("D", Some("Clean up")));
+    cx.run_until_parked();
+    let layout = |cx: &mut TestAppContext| {
+        workspace.read_with(cx, |ws, cx| {
+            ws.tabs
+                .items()
+                .enumerate()
+                .map(|(ix, t)| {
+                    let group = ws.tabs.group_of(ix).map(|g| g.name.to_string());
+                    (t.title(cx).to_string(), group)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let group = || Some("Clean up".to_string());
+    assert_eq!(
+        layout(cx),
+        [
+            ("A".into(), group()),
+            ("B".into(), group()),
+            ("D".into(), group()),
+            ("C".into(), None)
+        ]
+    );
+    // The last one opened is selected, where it went.
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.tabs.active_index(), 2));
+
+    // A click on the group's name collapses it, another expands it.
+    step(handle, cx, |window, cx| {
+        window.click(("tab-group", 0usize), cx)
+    });
+    workspace.read_with(cx, |ws, _| assert!(ws.tabs.group_of(0).unwrap().collapsed));
+    step(handle, cx, |window, cx| {
+        window.click(("tab-group", 0usize), cx)
+    });
+    workspace.read_with(cx, |ws, _| assert!(!ws.tabs.group_of(0).unwrap().collapsed));
+
+    // Closing the group closes its tabs only.
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| ws.close_group(0, window, cx))
+    });
+    assert_eq!(layout(cx), [("C".into(), None)]);
+    // A new batch of that name makes a new group.
+    sink(proposal("E", Some("Clean up")));
+    cx.run_until_parked();
+    assert_eq!(layout(cx), [("C".into(), None), ("E".into(), group())]);
 }
 
 #[gpui_kit::test]
@@ -1760,6 +1831,9 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
         assert_eq!(tab.sql(cx), "-- Shown by the assistant\nSELECT 1 AS n");
         assert_eq!(tab.chart_view(cx), None);
         assert_eq!(tab.row_count(cx), Some(0));
+        assert_eq!(tab.origin, crate::query_tab::TabOrigin::Assistant);
+        // Seen once drawn as the selected tab.
+        assert!(!tab.has_unseen_result(cx));
     });
     step(handle, cx, |_, cx| {
         workspace.update(cx, |ws, _| {
@@ -1770,6 +1844,7 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
     step(handle, cx, |_, cx| {
         let ws = workspace.read(cx);
         let tab = ws.tabs.active_query().expect("opened").read(cx);
+        assert!(!tab.has_unseen_result(cx));
         assert_eq!(tab.title.as_ref(), "Revenue per day");
         assert_eq!(
             tab.sql(cx),
@@ -1787,6 +1862,35 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
         );
         let conn = tab.conn.as_ref().expect("on a connection");
         assert_eq!(conn.entity_id(), ws.tab_conn("app").unwrap().entity_id());
+    });
+    // A result that comes in behind another tab is new until that tab is selected.
+    let other = workspace.read_with(cx, |ws, _| {
+        ws.tabs
+            .get(ws.tabs.active_index() + 1)
+            .unwrap()
+            .query()
+            .cloned()
+            .unwrap()
+    });
+    step(handle, cx, |_, cx| {
+        other.update(cx, |t, cx| {
+            let result = tangul_core::ResultSet::new(vec![col("n")]);
+            t.show_result(
+                QueryId(999),
+                "SELECT 1 AS n",
+                result,
+                false,
+                Duration::ZERO,
+                cx,
+            )
+        })
+    });
+    step(handle, cx, |_, cx| {
+        assert!(other.read(cx).has_unseen_result(cx));
+        workspace.update(cx, |ws, _| ws.tabs.set_active(ws.tabs.active_index() + 1));
+    });
+    step(handle, cx, |_, cx| {
+        assert!(!other.read(cx).has_unseen_result(cx))
     });
 }
 
@@ -3669,6 +3773,8 @@ fn a_settings_file_is_upgraded_or_reverted_in_the_editor_unsaved(cx: &mut TestAp
     let tab = workspace.read_with(cx, |ws, _| {
         ws.tabs.active().and_then(|t| t.file()).cloned().unwrap()
     });
+    // Named for what it is, not by its file name.
+    assert_eq!(tab.read_with(cx, |t, _| t.title.clone()), "DB settings");
     let parsed = |cx: &mut TestAppContext| -> tangul_core::ai_view::DatabaseSettings {
         let text = tab.read_with(cx, |t, cx| t.text(cx));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
