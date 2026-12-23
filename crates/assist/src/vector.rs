@@ -88,6 +88,16 @@ pub struct VectorType {
     pub dims: Option<usize>,
 }
 
+/// What the schema says about a vector column.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VectorFacts {
+    pub ty: VectorType,
+    /// The distance its index orders by, else cosine.
+    pub metric: Metric,
+    /// The table's estimated row count.
+    pub rows: Option<u64>,
+}
+
 /// `[1,2,3]`, or a sparse `{1:1.5,3:2}/5` (indexes from 1) made dense; `None` for
 /// anything else.
 pub fn parse(text: &str) -> Option<Vec<f32>> {
@@ -136,6 +146,39 @@ pub fn stats(v: &[f32]) -> Stats {
 
 fn norm(v: &[f32]) -> f64 {
     v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>().sqrt()
+}
+
+/// One line for the value viewer: `1536 dims · norm 1.0000 · min -0.1200 · …`.
+pub fn describe(text: &str) -> Option<String> {
+    let s = stats(&parse(text)?);
+    let mut out = format!("{} dims · norm {:.4}", s.dims, s.norm);
+    if s.dims > s.nans {
+        out += &format!(" · min {} · max {}", short(s.min), short(s.max));
+    }
+    if s.zeros > 0 {
+        out += &format!(" · {} zeros", s.zeros);
+    }
+    if s.nans > 0 {
+        out += &format!(" · {} NaN", s.nans);
+    }
+    Some(out)
+}
+
+/// A and B compared, for the value viewer: their distances (the inner product
+/// itself, not the database's negative); `None` unless both are vectors.
+pub fn compare(a: &str, b: &str) -> Option<String> {
+    let (a, b) = (parse(a)?, parse(b)?);
+    if a.len() != b.len() {
+        return Some(format!("{} and {} dims: no distance", a.len(), b.len()));
+    }
+    let value = |m: Metric| m.between(&a, &b).map_or("–".into(), |d| format!("{d:.4}"));
+    let inner = Metric::Inner.between(&a, &b).map_or(0.0, |d| -d);
+    Some(format!(
+        "cosine distance {} · L2 {} · inner product {inner:.4} · L1 {}",
+        value(Metric::Cosine),
+        value(Metric::L2),
+        value(Metric::L1)
+    ))
 }
 
 /// One line for the grid: `1536d · ‖v‖ 1.00 · [0.012, -0.044, …]`.
@@ -349,6 +392,33 @@ impl Plot {
         }
     }
 
+    /// The distance at `position` (0 to 1) of the axis: [`Plot::position`] undone.
+    pub fn distance_at(position: f64, (min, max): (f64, f64), log: bool) -> f64 {
+        let t = if log {
+            (10f64.powf(position.clamp(0.0, 1.0) * 2.0) - 1.0) / 99.0
+        } else {
+            position.clamp(0.0, 1.0)
+        };
+        min + t * (max - min)
+    }
+
+    /// `count` labels evenly along the axis: (position 0 to 1, distance), the
+    /// distance in as many digits as the range needs.
+    pub fn ticks(range: (f64, f64), log: bool, count: usize) -> Vec<(f64, String)> {
+        let span = range.1 - range.0;
+        let digits = (2 - span.abs().log10().floor() as i32).clamp(0, 6) as usize;
+        let steps = count.max(2) - 1;
+        (0..=steps)
+            .map(|i| {
+                let at = i as f64 / steps as f64;
+                (
+                    at,
+                    format!("{:.digits$}", Self::distance_at(at, range, log)),
+                )
+            })
+            .collect()
+    }
+
     /// How many drawn points fall into each of `bins` equal parts of the axis.
     pub fn histogram(&self, neighbors: bool, log: bool, bins: usize) -> Vec<usize> {
         let mut out = vec![0; bins.max(1)];
@@ -560,6 +630,32 @@ mod tests {
     }
 
     #[test]
+    fn viewer_lines() {
+        assert_eq!(
+            describe("[3,0,-4]").as_deref(),
+            Some("3 dims · norm 5.0000 · min -4.00 · max 3.00 · 1 zeros")
+        );
+        assert_eq!(
+            describe("[NaN]").as_deref(),
+            Some("1 dims · norm NaN · 1 NaN")
+        );
+        assert_eq!(describe("x"), None);
+        assert_eq!(
+            compare("[1,0]", "[0,2]").as_deref(),
+            Some("cosine distance 1.0000 · L2 2.2361 · inner product 0.0000 · L1 3.0000")
+        );
+        assert_eq!(
+            compare("[0,0]", "[1,1]").as_deref(),
+            Some("cosine distance – · L2 1.4142 · inner product 0.0000 · L1 2.0000")
+        );
+        assert_eq!(
+            compare("[1]", "[1,2]").as_deref(),
+            Some("1 and 2 dims: no distance")
+        );
+        assert_eq!(compare("[1]", "text"), None);
+    }
+
+    #[test]
     fn distances_as_the_operators_give_them() {
         let (a, b) = ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]);
         let close = |m: Metric, want: f64| {
@@ -670,6 +766,20 @@ mod tests {
         assert!((Plot::position(1.0 / 11.0, (0.0, 1.0), true) - 0.5).abs() < 1e-9);
         assert_eq!(Plot::position(1.0, (0.0, 1.0), true), 1.0);
         assert_eq!(Plot::position(5.0, (0.0, 1.0), false), 1.0);
+        assert_eq!(Plot::distance_at(0.5, (0.0, 1.0), true), 9.0 / 99.0);
+        for at in [0.0, 0.3, 1.0] {
+            let d = Plot::distance_at(at, (0.2, 0.9), true);
+            assert!((Plot::position(d, (0.2, 0.9), true) - at).abs() < 1e-9);
+        }
+        assert_eq!(
+            Plot::ticks((0.2, 0.9), false, 3),
+            [
+                (0.0, "0.200".into()),
+                (0.5, "0.550".into()),
+                (1.0, "0.900".into())
+            ]
+        );
+        assert_eq!(Plot::ticks((-300.0, 100.0), false, 2)[0].1, "-300");
         let one = result(&[("sample", "2")]);
         assert_eq!(Plot::read("", &one).unwrap().range(true), (1.5, 2.5));
         assert!(Plot::read("", &result(&[])).is_err());

@@ -79,6 +79,10 @@ pub struct SqlEditor {
     edit_generation: u64,
     /// The statements sent for the current generation's check.
     validating: Vec<(usize, String)>,
+    /// Underlined: the server's errors, and warnings from the schema (byte
+    /// ranges in the editor text).
+    errors: Vec<(Range<usize>, String)>,
+    pub(super) warnings: Vec<(Range<usize>, String)>,
     _validation: Task<()>,
     /// Shared with the completion menu: items whose cursor goes inside them, the
     /// `/` that gets snippets; and the text's length before the last edit (to tell
@@ -155,6 +159,8 @@ impl SqlEditor {
             _flash: Task::ready(()),
             edit_generation: 0,
             validating: Vec::new(),
+            errors: Vec::new(),
+            warnings: Vec::new(),
             _validation: Task::ready(()),
             menu: MenuState::default(),
             text_len: text.len(),
@@ -630,6 +636,7 @@ impl SqlEditor {
             .take(MAX_VALIDATE_STATEMENTS)
             .map(|(s, e)| (s, text[s..e].to_string()))
             .collect();
+        self.warnings.clear();
         if self.validating.is_empty() {
             self.set_markers(Vec::new(), cx);
             return;
@@ -666,21 +673,50 @@ impl SqlEditor {
         self.set_markers(markers, cx);
     }
 
+    /// Warnings for the text of `generation` (byte ranges in it), shown with the
+    /// server's errors; dropped when the text changed meanwhile.
+    pub fn set_warnings(
+        &mut self,
+        generation: u64,
+        warnings: Vec<(Range<usize>, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.edit_generation {
+            return;
+        }
+        self.warnings = warnings;
+        self.show_markers(cx);
+    }
+
     /// Replaces the error underlines (byte ranges in the editor text).
     fn set_markers(&mut self, markers: Vec<(Range<usize>, String)>, cx: &mut Context<Self>) {
+        self.errors = markers;
+        self.show_markers(cx);
+    }
+
+    fn show_markers(&mut self, cx: &mut Context<Self>) {
+        let errors = self.errors.iter().map(|m| (m, DiagnosticSeverity::Error));
+        let warnings = self
+            .warnings
+            .iter()
+            .map(|m| (m, DiagnosticSeverity::Warning));
+        let markers: Vec<_> = errors
+            .chain(warnings)
+            .map(|((r, m), s)| (r.clone(), m.clone(), s))
+            .collect();
         self.state.update(cx, |editor, cx| {
             let text = editor.text().clone();
             let Some(diagnostics) = editor.diagnostics_mut() else {
                 return;
             };
             diagnostics.reset(&text);
-            for (range, message) in markers {
+            for (range, message, severity) in markers {
                 if range.end > text.len() {
                     continue;
                 }
                 diagnostics.push(Diagnostic {
                     range: text.offset_to_position(range.start)..text.offset_to_position(range.end),
-                    severity: DiagnosticSeverity::Error,
+                    severity,
                     message: message.into(),
                     ..Default::default()
                 });

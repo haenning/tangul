@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tangul_assist::refine::{ColumnFilter, FilterOp, Refine, distinct_sql, refined_sql};
 use tangul_assist::value::{self, Granularity, ValueKind};
+use tangul_assist::vector;
 use tangul_core::TabId;
 
 use crate::assets::Lucide;
@@ -587,6 +588,29 @@ impl ValuePanel {
             )
     }
 
+    /// A vector's numbers, or with B, the distances between them.
+    fn render_vector_line(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let first = self.a.as_ref().or(self.b.as_ref())?;
+        let value = first.cell.value.as_deref().filter(|_| first.cell.vector)?;
+        let line = match self.b.as_ref().filter(|_| self.comparing()) {
+            Some(b) => vector::compare(value, b.cell.value.as_deref()?)?,
+            None => vector::describe(value)?,
+        };
+        let theme = cx.theme();
+        Some(
+            div()
+                .id("vector-line")
+                .test_support()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(line),
+        )
+    }
+
     /// Rows of A's result by A's value.
     fn render_rows_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -702,6 +726,7 @@ impl Render for ValuePanel {
                     .child(self.render_header("B", &b, cx))
                     .child(self.render_compare_bar(cx))
             })
+            .children(self.render_vector_line(cx))
             .when(self.a.is_some(), |this| {
                 this.child(self.render_rows_bar(cx))
             })
@@ -768,6 +793,7 @@ mod tests {
             row: 1,
             value: value.map(str::to_string),
             data_type: None,
+            vector: false,
             rows: queryable.then(|| RowsSource {
                 base: "select id, email from users".into(),
                 columns: vec!["id".into(), "email".into()],

@@ -3,6 +3,7 @@
 //! queries (a tab now; a board tile or the assistant later) feeds it the engine's
 //! events and acts on its [`ResultEvent`]s.
 
+mod distances;
 mod filter;
 mod grid;
 mod xlsx;
@@ -29,6 +30,7 @@ use tangul_assist::chart::{
 use tangul_assist::columns::ColumnFacts;
 use tangul_assist::dialect::Dialect;
 use tangul_assist::refine::{ColumnFilter, ColumnKind, Refine, Sort, refinable, refined_sql};
+use tangul_assist::vector::Plot;
 use tangul_assist::{edit::RowEdit, related::RelatedLink};
 use tangul_core::QueryId;
 use tangul_engine::{ExecEvent, QueryEvent, QueryOutput};
@@ -105,6 +107,8 @@ pub struct CellValue {
     pub value: Option<String>,
     /// What the schema says the column is, if it is a table column.
     pub data_type: Option<String>,
+    /// The column holds vectors (pgvector).
+    pub vector: bool,
     /// For querying rows by this value; `None` when the result can't be queried
     /// again (not a single SELECT).
     pub rows: Option<RowsSource>,
@@ -160,6 +164,11 @@ pub struct ResultView {
     last_rows: Option<u64>,
     /// The last result as a chart, or why it cannot be one.
     chart: Result<Rc<ChartData>, SharedString>,
+    /// The last result as a distance plot (`vector::plot_sql`'s), shown instead
+    /// of the table unless `plot_table`.
+    plot: Option<Rc<Plot>>,
+    plot_table: bool,
+    plot_options: distances::PlotOptions,
     /// The chart as drawn (`ChartData::drawn`), kept while the data, style and
     /// `chart.max_series` stay: not made again on every frame.
     drawn: RefCell<Option<DrawnChart>>,
@@ -255,6 +264,12 @@ impl ResultView {
             truncated: false,
             last_rows: None,
             chart: Err(NO_RESULT.into()),
+            plot: None,
+            plot_table: false,
+            plot_options: distances::PlotOptions {
+                neighbors: true,
+                log: false,
+            },
             drawn: RefCell::default(),
             chart_view: None,
             chart_request: None,
@@ -475,6 +490,10 @@ impl ResultView {
             row: row + 1,
             value: d.result.cell(row, col).map(str::to_string),
             data_type: d.facts.get(col).cloned().flatten().map(|f| f.data_type),
+            vector: d
+                .facts
+                .get(col)
+                .is_some_and(|f| f.as_ref().is_some_and(|f| f.vector.is_some())),
             rows,
         })
     }
@@ -564,6 +583,7 @@ impl ResultView {
         self.truncated = false;
         self.last_rows = None;
         self.chart = Err(NO_RESULT.into());
+        self.plot = None;
         self.base_sql = refinable(sql);
         self.derived = None;
         self.page_error = None;
@@ -673,6 +693,11 @@ impl ResultView {
                         .map(Rc::new)
                         .map_err(Into::into);
                     self.old_result = old_layout(result);
+                    // Only a plot's own query: its first line names the metric.
+                    self.plot = Plot::read(&self.sql, result)
+                        .ok()
+                        .filter(|p| p.metric.is_some())
+                        .map(Rc::new);
                     if let Some(style) = self.chart_request.take() {
                         // A result that can't be a chart shows the grid.
                         self.chart_view = self
@@ -1641,6 +1666,21 @@ impl ResultView {
                 .child("Run a query to see results")
                 .into_any_element(),
             Status::Done { .. } if self.old_chart() => self.render_old_chart(cx),
+            Status::Done { .. }
+                if let Some(plot) = self.plot.clone().filter(|_| !self.plot_table) =>
+            {
+                distances::render(&plot, self.plot_options, cx)
+            }
+            Status::Done { .. } if self.plot.is_some() => v_flex()
+                .size_full()
+                .child(distances::render_back(cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(DataTable::new(&self.table).stripe(true).xsmall()),
+                )
+                .into_any_element(),
             Status::Done { .. }
                 if let (Some(view), Ok(data)) = (self.chart_shown(), &self.chart) =>
             {

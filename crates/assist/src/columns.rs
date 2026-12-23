@@ -12,6 +12,7 @@ use crate::analyze::{TableRef, analyze, is_reserved, statements};
 use crate::lexer::{Token, TokenKind, tokenize, unquote};
 use crate::related::numeric_type;
 use crate::schema::SchemaIndex;
+use crate::vector::{Metric, VectorFacts, default_metric};
 
 /// What the schema says about a result column that is a plain table column.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -39,6 +40,8 @@ pub struct ColumnFacts {
     /// Names of the non-unique (or partial) indexes it is part of.
     pub indexes: Vec<String>,
     pub comment: Option<String>,
+    /// A vector column: its type and how its rows are compared.
+    pub vector: Option<VectorFacts>,
 }
 
 /// How a column takes part in unique indexes.
@@ -348,6 +351,15 @@ fn facts_for(schema: &SchemaIndex, table: usize, name: &str) -> Option<ColumnFac
         identity: col.identity,
         indexes,
         comment: col.comment.clone().filter(|c| !c.trim().is_empty()),
+        vector: schema.dialect().vector_type(&col.data_type).map(|ty| {
+            let d = schema.dialect();
+            let table = (t.schema.as_str(), t.name.as_str());
+            VectorFacts {
+                ty,
+                metric: default_metric(d, Some(schema), table, &col.name).unwrap_or(Metric::Cosine),
+                rows: t.row_estimate,
+            }
+        }),
     })
 }
 
