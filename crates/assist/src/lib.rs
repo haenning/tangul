@@ -31,6 +31,7 @@ pub mod related;
 pub mod relatives;
 pub mod schema;
 pub mod slice;
+pub mod snippets;
 pub mod statement;
 pub mod suggest;
 pub mod usage;

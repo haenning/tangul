@@ -7,7 +7,7 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
 ## Layout
 
 - `crates/core`: shared types, no I/O (incl. chart settings, boards and learned usage as stored,
-  column extensions: `extend.rs`)
+  column extensions: `extend.rs`, snippets: `snippet.rs`)
 - `crates/drivers`: sessions per database (text protocol); a Cargo feature each
 - `crates/engine`: tokio backend thread; front ends talk to it only via `Command` / `Event`
   (streamed into tabs) or `EngineHandle::query` (the whole result, for everything else).
@@ -16,12 +16,14 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   filters; settings files read with positions and checked value by value: `json`;
   editing content-blocking rules: `ai_rules`; the performance boards' templates:
   `perf`, their SQL per database in `dialect/<db>/perf.rs`, offered by what the server
-  has; links in results, web addresses and column extensions: `links`); put testable
+  has; links in results, web addresses and column extensions: `links`; the `/name` of a
+  snippet being typed and what replaces it: `snippets`); put testable
   logic here
 - `crates/tunnel`: SSH tunnels
 - `crates/data`: everything stored on disk, no UI (profiles; their secrets in one
   Keychain item, `secrets.rs`, so an update asks once; `local.db`
-  incl. the assistant's chats, `metrics.db`, `settings.json`, color themes: `themes.rs`,
+  incl. the assistant's chats and snippets (`my-first-snippet` comes from a migration,
+  so deleting it is for good), `metrics.db`, `settings.json`, color themes: `themes.rs`,
   the built-in ones in `crates/data/themes/`, the user's in the `themes` folder next to
   `settings.json`; boards: `boards.rs`, one JSON file each in the `boards` folder there;
   each database's own settings: `database_settings.rs`, `databases/<id>.json` there;
@@ -36,8 +38,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   board refreshes; every change a new revision), `values` (the editor's quick look at a column's values)
   and `knowledge`: the one pool of what is known about the databases (schema per
   user, usage and most run queries per database, value profiles, the server's common
-  values (`ai::tools::common_values`, in memory only) and the editor's quick looks per
-  user). The editor, schema tree, results and the assistant all
+  values (`ai::tools::common_values`, in memory only), the editor's quick looks per
+  user, and the snippets). The editor, schema tree, results and the assistant all
   read it; don't keep copies elsewhere
 - `crates/llm`: model providers, no UI, nothing about databases or tangul's tools: one
   `Provider` (a streamed answer with tool calls, the models on offer) with an adapter

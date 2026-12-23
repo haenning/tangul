@@ -1,6 +1,6 @@
 //! What tangul knows about the databases, in one place for every reader: the
 //! schema of each connected database user and the learned usage and most run
-//! queries of each database.
+//! queries of each database, and the snippets the editor offers.
 //! The app's editor, schema tree and results read it, and so will the assistant's
 //! tools; nothing keeps a copy of its own.
 //!
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use tangul_assist::schema::SchemaIndex;
 use tangul_assist::usage::Usage;
+use tangul_core::snippet::{Snippet, for_database};
 use tangul_core::usage::HistoryPattern;
 use tangul_core::{ColumnProfile, ConnId};
 
@@ -51,6 +52,8 @@ struct Pool {
     /// By database id: how many tables the AI's database user may change or drop
     /// (as the server answered); unknown until checked.
     ai_writable: HashMap<String, u64>,
+    /// Every snippet, of every database (as `local.db` has them).
+    snippets: Arc<Vec<Snippet>>,
 }
 
 /// What is known for one database user.
@@ -283,6 +286,21 @@ impl Knowledge {
         self.write(|p| p.usage.insert(database.to_string(), usage));
     }
 
+    /// The snippets offered on connection `conn` (its database's and the global
+    /// ones; [`for_database`]).
+    pub fn snippets_for_conn(&self, conn: ConnId) -> Vec<Snippet> {
+        self.read(|p| {
+            let db = p.users.values().find(|u| u.conn == conn)?.database.clone();
+            Some(for_database(&p.snippets, Some(&db)))
+        })
+        .unwrap_or_default()
+    }
+
+    /// `local.db`'s snippets changed: all of them.
+    pub fn set_snippets(&self, snippets: Vec<Snippet>) {
+        self.write(|p| p.snippets = Arc::new(snippets));
+    }
+
     /// Every opened database user: (user id, what is known).
     pub fn users(&self) -> Vec<(String, UserKnowledge)> {
         let mut users: Vec<_> = self.read(|p| {
@@ -321,6 +339,28 @@ mod tests {
 
     fn tables(s: &SchemaIndex) -> Vec<String> {
         s.tables().iter().map(|t| t.name.clone()).collect()
+    }
+
+    #[test]
+    fn snippets_per_connection() {
+        let k = Knowledge::default();
+        let s = |name: &str, db: Option<&str>| Snippet {
+            id: name.into(),
+            name: name.into(),
+            database_id: db.map(Into::into),
+            ..Snippet::default()
+        };
+        k.set_snippets(vec![s("a", Some("pg")), s("b", None), s("c", Some("my"))]);
+        k.set_schema("u", "pg", ConnId(1), schema("t"));
+        let names = |conn| -> Vec<String> {
+            k.snippets_for_conn(conn)
+                .into_iter()
+                .map(|s| s.name)
+                .collect()
+        };
+        assert_eq!(names(ConnId(1)), ["a", "b"]);
+        // An unknown connection: none.
+        assert!(names(ConnId(2)).is_empty());
     }
 
     #[test]
