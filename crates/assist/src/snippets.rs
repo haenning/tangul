@@ -89,8 +89,9 @@ fn in_order(name: &str, typed: &str) -> bool {
 
 /// What a snippet puts in place of `/name` at `slash`: its SQL without trailing
 /// whitespace, lines after the first indented like the line it goes into, and
-/// where the cursor goes in it (a byte offset; its first `$0`, else its end).
-/// Later `$0`s are left as they are.
+/// where the cursor goes in it (a byte offset): its first `$0` outside comments
+/// (one in a string counts: `interval '$0'`), else its end. A `$0` in a comment,
+/// or after the first, stays as it is.
 pub fn expand(sql: &str, slash: usize, snippet: &Snippet) -> (String, usize) {
     let line_start = sql[..slash].rfind('\n').map_or(0, |i| i + 1);
     let indent: String = sql[line_start..slash]
@@ -98,25 +99,36 @@ pub fn expand(sql: &str, slash: usize, snippet: &Snippet) -> (String, usize) {
         .take_while(|c| *c == ' ' || *c == '\t')
         .collect();
     let body = snippet.sql.trim_end();
-    let mut text = String::with_capacity(body.len());
-    let mut cursor = None;
-    for (i, line) in body.split('\n').enumerate() {
-        if i > 0 {
-            text.push('\n');
-            if !line.trim().is_empty() {
-                text.push_str(&indent);
+    let comments: Vec<Range<usize>> = tokenize_with(body, Lexing::default())
+        .into_iter()
+        .filter(|t| t.kind == TokenKind::Comment)
+        .map(|t| t.start..t.end)
+        .collect();
+    let marker = body
+        .match_indices(CURSOR)
+        .map(|(at, _)| at)
+        .find(|at| !comments.iter().any(|c| c.contains(at)));
+    let (before, after) = match marker {
+        Some(at) => (&body[..at], &body[at + CURSOR.len()..]),
+        None => (body, ""),
+    };
+    // Lines after the first of each part: `after` goes on on the cursor's line.
+    let indented = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                out.push('\n');
+                if !line.trim().is_empty() {
+                    out.push_str(&indent);
+                }
             }
+            out.push_str(line);
         }
-        match line.find(CURSOR).filter(|_| cursor.is_none()) {
-            Some(at) => {
-                text.push_str(&line[..at]);
-                cursor = Some(text.len());
-                text.push_str(&line[at + CURSOR.len()..]);
-            }
-            None => text.push_str(line),
-        }
-    }
-    let cursor = cursor.unwrap_or(text.len());
+        out
+    };
+    let mut text = indented(before);
+    let cursor = text.len();
+    text.push_str(&indented(after));
     (text, cursor)
 }
 
@@ -227,6 +239,14 @@ mod tests {
         assert_eq!((out.as_str(), at), ("a '' b $0", 3));
         let (out, at) = expand("\t/s", 1, &snippet("a\nb"));
         assert_eq!((out.as_str(), at), ("a\n\tb", 4));
+        // After the cursor, later lines are indented too.
+        let (out, at) = expand(" /s", 1, &snippet("a $0\nb"));
+        assert_eq!((out.as_str(), at), ("a \n b", 2));
+        // In a comment `$0` is text; in a string it is the cursor.
+        let (out, at) = expand("/s", 0, &snippet("-- $0 here\n/* $0 */ x '$0'"));
+        assert_eq!((out.as_str(), at), ("-- $0 here\n/* $0 */ x ''", 23));
+        let (out, at) = expand("/s", 0, &snippet("-- only $0"));
+        assert_eq!((out.as_str(), at), ("-- only $0", 10));
     }
 
     #[test]

@@ -5743,3 +5743,166 @@ fn cells_with_links_open_them_from_their_button(cx: &mut TestAppContext) {
         assert!(window.try_find(("open-link", 1usize)).is_some());
     });
 }
+
+/// A query tab on a database whose schema is known, focused: its editor offers
+/// snippets for `/name`.
+fn tab_offering_snippets(
+    handle: WindowHandle<Root>,
+    workspace: &Entity<Workspace>,
+    cx: &mut TestAppContext,
+) -> Entity<QueryTab> {
+    let tab = step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            shop_for_the_assistant(ws, cx);
+            ws.active_db = Some("db".into());
+            ws.active_user = Some("app".into());
+            let tab = ws.add_tab("", window, cx);
+            let conn = tab.read(cx).conn_id(cx).expect("on a connection");
+            ws.set_schema("app", conn, tangul_core::SchemaInfo::default());
+            tab
+        })
+    });
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    tab
+}
+
+const FIRST_SNIPPET: &str = "-- my-first-snippet: type /my-first-snippet in the editor to insert this.\n\
+    -- Save your own: select SQL, then \"Save as Snippet…\".\n\
+    -- $0 marks where the cursor lands after inserting.\n\
+    SELECT ";
+
+#[gpui_kit::test]
+fn a_typed_slash_and_name_inserts_the_snippet(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| type_keys(window, "/my-f", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        let t = tab.read(cx);
+        assert_eq!(t.sql(cx), FIRST_SNIPPET);
+        // Where its `$0` was.
+        assert_eq!(t.cursor(cx), FIRST_SNIPPET.len());
+    });
+}
+
+#[gpui_kit::test]
+fn a_space_or_esc_drops_the_slash_for_good(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    // A space closes it; going back and typing on doesn't bring it back.
+    step(handle, cx, |window, cx| type_keys(window, "/my ", cx));
+    step(handle, cx, |window, cx| window.press("backspace", cx));
+    step(handle, cx, |window, cx| type_keys(window, "-f", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(!tab.read(cx).sql(cx).contains("SELECT"), "not inserted")
+    });
+    // Esc too.
+    step(handle, cx, |window, cx| type_keys(window, " /my", cx));
+    step(handle, cx, |window, cx| window.press("escape", cx));
+    step(handle, cx, |window, cx| type_keys(window, "-f", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(!tab.read(cx).sql(cx).contains("SELECT"), "not inserted")
+    });
+    // A new `/` is offered again.
+    step(handle, cx, |window, cx| type_keys(window, "/my", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(tab.read(cx).sql(cx).ends_with("SELECT "), "inserted")
+    });
+}
+
+#[gpui_kit::test]
+fn division_gets_no_snippets(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| {
+        type_keys(window, "select a/my", cx)
+    });
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(!tab.read(cx).sql(cx).contains("SELECT"), "not inserted")
+    });
+}
+
+#[gpui_kit::test]
+fn the_statement_is_saved_as_a_snippet_and_offered(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| {
+        QueryTab::insert_item(&tab, "select 1;\nselect 42", Vec::new(), window, cx)
+    });
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    step(handle, cx, |window, cx| {
+        window.dispatch_action(Box::new(crate::SaveSnippet), cx)
+    });
+    // The name field has focus.
+    step(handle, cx, |window, cx| type_keys(window, "answer", cx));
+    step(handle, cx, |window, cx| window.click("save-snippet", cx));
+    step(handle, cx, |_, cx| {
+        let ws = workspace.read(cx);
+        let saved: Vec<_> = ws
+            .data
+            .local
+            .snippets()
+            .into_iter()
+            .filter(|s| s.name == "answer")
+            .collect();
+        assert_eq!(saved.len(), 1);
+        // The statement under the cursor, for this database.
+        assert_eq!(saved[0].sql, "select 42");
+        assert_eq!(saved[0].database_id.as_deref(), Some("db"));
+        let conn = tab.read(cx).conn_id(cx).unwrap();
+        assert!(
+            ws.knowledge
+                .snippets_for_conn(conn)
+                .iter()
+                .any(|s| s.name == "answer")
+        );
+    });
+    // The same name again for this database: refused, the dialog stays.
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    step(handle, cx, |window, cx| {
+        window.dispatch_action(Box::new(crate::SaveSnippet), cx)
+    });
+    step(handle, cx, |window, cx| type_keys(window, "answer", cx));
+    step(handle, cx, |window, cx| window.click("save-snippet", cx));
+    step(handle, cx, |window, cx| {
+        use gpui_kit::component::WindowExt as _;
+        assert!(window.has_active_dialog(cx));
+        let ws = workspace.read(cx);
+        let named = ws
+            .data
+            .local
+            .snippets()
+            .iter()
+            .filter(|s| s.name == "answer")
+            .count();
+        assert_eq!(named, 1);
+    });
+}
+
+#[gpui_kit::test]
+fn a_snippet_in_the_panel_goes_in_at_the_cursor(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| type_keys(window, "x", cx));
+    step(handle, cx, |window, cx| {
+        window.click(button(Panel::Snippets), cx)
+    });
+    step(handle, cx, |window, cx| {
+        window.click(("snippet-row", 0usize), cx)
+    });
+    step(handle, cx, |_, cx| {
+        let t = tab.read(cx);
+        assert_eq!(t.sql(cx), format!("x{FIRST_SNIPPET}"));
+        assert_eq!(t.cursor(cx), 1 + FIRST_SNIPPET.len());
+    });
+}

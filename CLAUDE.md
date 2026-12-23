@@ -76,7 +76,9 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
     and their diff; logic in `assist::value`; `tab_values.rs`: each query tab's own
     viewer (below the tab bar, beside the tab), kept while the tab is open;
     `value_window.rs`: the viewer popped out into its own window (one at a time; it
-    shows the active tab's viewer, Minify or closing it hands it back); `tabs.rs`: the kinds of tab (`TabItem`: query,
+    shows the active tab's viewer, Minify or closing it hands it back); `snippets.rs`:
+    snippets (`/name` in the editor; form in `snippet_form.rs`): saving, inserting,
+    the Snippets panel, the knowledge pool's copy; `tabs.rs`: the kinds of tab (`TabItem`: query,
     file, AI settings, board) and the open ones; `database_tabs.rs`: tabs belong to
     their database (switching shows its tabs, the others wait), pinned query and
     board tabs kept per database in `local.db` and restored when it is first shown; `remove_database.rs`: removing a
@@ -257,7 +259,7 @@ explicit OK, and keep them covered by tests.
   are refused (audited) by the registry, not by the tools. `propose_sql` then also takes
   queries: they open unrun for the user, and their result never goes back to the AI.
 - **Secrets.** Passwords in SQL (`… PASSWORD '…'`, `IDENTIFIED BY '…'`) are replaced by
-  `assist::redact` before history, bookmarks, the assistant's chats
+  `assist::redact` before history, bookmarks, snippets, the assistant's chats
   (`ai::chat::for_storage`) and the audit log.
 - **Questions in the editor.** Only while the assistant is set up (provider, model,
   key), run text goes to the assistant instead of the database, and only when

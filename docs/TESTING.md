@@ -108,7 +108,7 @@ every test named here exists (`scripts/check-testing-doc.py`).
 | A time limit for every query, set on the server | `crates/engine/tests/live.rs::time_limit_checks` |
 | Statements for selected rows are keyed by primary key, or say why not | `crates/assist/src/edit.rs::by_primary_key`, `crates/assist/src/edit.rs::falls_back_to_all_columns_with_a_warning` |
 | Secrets stay in the Keychain | `crates/data/src/profiles.rs::secrets_of_the_app_are_kept_and_forgotten`, `crates/data/src/secrets.rs::old_items_move_into_one_and_are_deleted`, `crates/data/src/secrets.rs::an_unreadable_item_is_never_overwritten` |
-| Passwords in SQL never reach history, bookmarks, chats or the audit log | `crates/assist/src/redact.rs::hides_passwords` |
+| Passwords in SQL never reach history, bookmarks, snippets, chats or the audit log | `crates/assist/src/redact.rs::hides_passwords` |
 | SSH: unknown host keys ask first | `crates/engine/tests/live.rs::ssh_tunnel`, `crates/tunnel/src/lib.rs::host_key_messages` |
 | Schedules, boards and the editor only read | `crates/engine/src/gate.rs::schedules_boards_and_the_editor_only_read`, `crates/engine/tests/live.rs::board_checks`, `crates/engine/tests/live.rs::editor_checks` |
 | The AI only reads: one statement, exactly as checked, rolled back; a write hidden in a read fails | `crates/engine/tests/live.rs::assistant_checks`, `crates/engine/src/gate.rs::readers_send_one_statement`, `crates/engine/src/gate.rs::readers_send_what_was_checked`, `crates/assist/src/guard.rs::one_read_at_a_time` |

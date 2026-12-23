@@ -5,7 +5,8 @@ use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{Menu, MenuItem, OsAction, SystemMenuType};
 
 use crate::{
-    CloseTab, HideApp, HideOthers, NewDatabase, NewTab, OpenSettings, OpenSqliteFile, Quit, ShowAll,
+    CloseTab, HideApp, HideOthers, NewDatabase, NewTab, OpenSettings, OpenSqliteFile, Quit,
+    SaveSnippet, ShowAll,
 };
 
 pub fn menus() -> Vec<Menu> {
@@ -37,6 +38,8 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::os_action("Copy", Copy, OsAction::Copy),
             MenuItem::os_action("Paste", Paste, OsAction::Paste),
             MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Save as Snippet…", SaveSnippet),
         ]),
     ]
 }
@@ -61,5 +64,10 @@ mod tests {
             file,
             ["New Tab", "New Database…", "Open SQLite File…", "Close Tab"]
         );
+        let edit = &menus()[2].items;
+        assert!(matches!(
+            edit.last(),
+            Some(MenuItem::Action { name, .. }) if name == "Save as Snippet…"
+        ));
     }
 }

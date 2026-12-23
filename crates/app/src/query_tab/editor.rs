@@ -21,7 +21,9 @@ use tangul_assist::statement::{Statement, split_with, statement_at, statement_at
 use tangul_engine::Problem;
 
 use super::hints::Hint;
-use crate::completion::Snippets;
+use crate::completion::MenuState;
+use tangul_assist::snippets::expand;
+use tangul_core::snippet::Snippet;
 
 /// Pause in typing after which the SQL is checked on the server.
 const VALIDATE_AFTER: Duration = Duration::from_secs(1);
@@ -78,9 +80,10 @@ pub struct SqlEditor {
     /// The statements sent for the current generation's check.
     validating: Vec<(usize, String)>,
     _validation: Task<()>,
-    /// Menu items whose cursor goes inside them, and the text's length before the
-    /// last edit (to tell an inserted item from typing).
-    pub(super) snippets: Snippets,
+    /// Shared with the completion menu: items whose cursor goes inside them, the
+    /// `/` that gets snippets; and the text's length before the last edit (to tell
+    /// an inserted item from typing).
+    pub(super) menu: MenuState,
     text_len: usize,
     /// What an empty editor tells about the app; none under a board tile's own
     /// placeholder.
@@ -118,7 +121,7 @@ impl SqlEditor {
         });
         let changes = cx.subscribe(&state, |this: &mut Self, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
-                this.place_snippet_cursor(cx);
+                this.place_item_cursor(cx);
                 cx.emit(EditorEvent::Edited);
                 this.color_comments(cx);
                 this.text_version += 1;
@@ -127,8 +130,15 @@ impl SqlEditor {
                 this.revalidate(cx);
             }
         });
-        // The cursor moves without a change: the current statement may be another.
-        let cursor = cx.observe(&state, |this: &mut Self, _, cx| this.mark_statements(cx));
+        // The cursor moves without a change: the current statement may be another,
+        // and a `/` it left gets no snippets anymore.
+        let cursor = cx.observe(&state, |this: &mut Self, state, cx| {
+            if this.menu.armed().is_some() {
+                let e = state.read(cx);
+                this.menu.cursor_moved(&e.value(), e.cursor());
+            }
+            this.mark_statements(cx);
+        });
         let comments = state.update(cx, |e, cx| e.create_decorations_collection(Vec::new(), cx));
         let statement_marks = state.update(cx, |e, cx| {
             e.create_gutter_decorations_collection(Vec::new(), cx)
@@ -146,7 +156,7 @@ impl SqlEditor {
             edit_generation: 0,
             validating: Vec::new(),
             _validation: Task::ready(()),
-            snippets: Snippets::default(),
+            menu: MenuState::default(),
             text_len: text.len(),
             hints: super::hints::for_new_tab(),
             statement_marks,
@@ -348,19 +358,24 @@ impl SqlEditor {
     pub fn set_completion(
         editor: &Entity<Self>,
         provider: Rc<dyn CompletionProvider>,
-        snippets: Snippets,
+        menu: MenuState,
         cx: &mut App,
     ) {
         let state = editor.update(cx, |e, _| {
-            e.snippets = snippets;
+            e.menu = menu;
             e.state.clone()
         });
         state.update(cx, |e, _| e.lsp_mut().completion_provider = Some(provider));
     }
 
+    /// Esc: the `/` being typed gets no snippets anymore.
+    pub fn drop_slash(&self) {
+        self.menu.disarm();
+    }
+
     /// After a menu item like `''` went in, the cursor goes inside it. Only for
     /// edits that added more than one character (an item, not typing).
-    fn place_snippet_cursor(&mut self, cx: &mut Context<Self>) {
+    fn place_item_cursor(&mut self, cx: &mut Context<Self>) {
         let (len, before) = {
             let e = self.state.read(cx);
             let value = e.value();
@@ -372,7 +387,7 @@ impl SqlEditor {
         if !grew {
             return;
         }
-        if let Some(at) = self.snippets.cursor_after(&before) {
+        if let Some(at) = self.menu.cursor_after(&before) {
             self.state
                 .update(cx, |e, cx| e.set_selected_range(at..at, cx));
         }
@@ -389,6 +404,26 @@ impl SqlEditor {
                 "\n"
             };
             e.insert(format!("{lead}{text}\n"), window, cx);
+            e.focus(window, cx);
+        });
+    }
+
+    /// Puts `snippet` in at the cursor (indented like its line), the cursor where
+    /// its `$0` is, and focuses the editor.
+    pub fn insert_snippet(
+        &mut self,
+        snippet: &Snippet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu.disarm();
+        self.state.update(cx, |e, cx| {
+            let value = e.value();
+            let at = e.cursor().min(value.len());
+            let (text, cursor) = expand(&value, at, snippet);
+            e.set_selected_range(at..at, cx);
+            e.insert(text, window, cx);
+            e.set_selected_range(at + cursor..at + cursor, cx);
             e.focus(window, cx);
         });
     }

@@ -1,8 +1,10 @@
-//! Entries of the command palette (⌘⇧P): app commands, bookmarks and history in one
+//! Entries of the command palette (⌘⇧P): app commands, bookmarks, snippets and
+//! history in one
 //! searchable list. The dialog itself is opened by the workspace.
 
 use tangul_assist::suggest::one_line;
 
+use tangul_core::snippet::Snippet;
 use tangul_data::local::{Bookmark, HistoryEntry};
 use tangul_data::settings::{Appearance, ThemeSettings};
 use tangul_data::themes::ThemeMode;
@@ -19,6 +21,8 @@ pub enum PaletteAction {
     Format,
     /// Bookmark id.
     Bookmark(String),
+    /// Snippet id: inserted at the cursor.
+    Snippet(String),
     /// SQL of the history entry.
     History(String),
     /// Which theme shows (`theme.appearance`).
@@ -36,6 +40,7 @@ pub enum PaletteAction {
 pub enum PaletteKind {
     Command,
     Bookmark,
+    Snippet,
     History,
 }
 
@@ -95,6 +100,7 @@ fn theme_commands(themes: &[(String, ThemeMode)], chosen: &ThemeSettings) -> Vec
 /// Groups in display order; groups without entries are left out.
 pub fn groups(
     bookmarks: &[Bookmark],
+    snippets: &[Snippet],
     history: &[HistoryEntry],
     themes: &[(String, ThemeMode)],
     chosen: &ThemeSettings,
@@ -125,6 +131,14 @@ pub fn groups(
             action: PaletteAction::Bookmark(b.id.clone()),
         })
         .collect();
+    let snippets = snippets
+        .iter()
+        .map(|s| PaletteItem {
+            label: format!("/{}", s.name),
+            search: format!("{} {}", s.description, one_line(&s.sql, usize::MAX)),
+            action: PaletteAction::Snippet(s.id.clone()),
+        })
+        .collect();
     let history = history
         .iter()
         .map(|h| {
@@ -139,6 +153,7 @@ pub fn groups(
     [
         (PaletteKind::Command, "Commands", commands),
         (PaletteKind::Bookmark, "Bookmarks", bookmarks),
+        (PaletteKind::Snippet, "Snippets", snippets),
         (PaletteKind::History, "History", history),
     ]
     .into_iter()
@@ -173,9 +188,16 @@ mod tests {
     }
 
     #[test]
-    fn commands_come_first_then_bookmarks_then_history() {
+    fn commands_come_first_then_bookmarks_snippets_and_history() {
         let groups = groups(
             &[bookmark("b1", "Active users", "SELECT *\nFROM users")],
+            &[Snippet {
+                id: "s1".into(),
+                name: "top".into(),
+                description: "Biggest tables".into(),
+                sql: "SELECT\n  $0".into(),
+                database_id: None,
+            }],
             &[history("SELECT 1")],
             &[],
             &ThemeSettings::default(),
@@ -186,6 +208,7 @@ mod tests {
             [
                 PaletteKind::Command,
                 PaletteKind::Bookmark,
+                PaletteKind::Snippet,
                 PaletteKind::History
             ]
         );
@@ -194,15 +217,19 @@ mod tests {
             groups[1].items[0].action,
             PaletteAction::Bookmark("b1".into())
         );
+        let snippet = &groups[2].items[0];
+        assert_eq!(snippet.label, "/top");
+        assert_eq!(snippet.search, "Biggest tables SELECT $0");
+        assert_eq!(snippet.action, PaletteAction::Snippet("s1".into()));
         assert_eq!(
-            groups[2].items[0].action,
+            groups[3].items[0].action,
             PaletteAction::History("SELECT 1".into())
         );
     }
 
     #[test]
     fn empty_groups_are_left_out() {
-        let groups = groups(&[], &[], &[], &ThemeSettings::default());
+        let groups = groups(&[], &[], &[], &[], &ThemeSettings::default());
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].kind, PaletteKind::Command);
     }
@@ -212,6 +239,7 @@ mod tests {
         let long = format!("SELECT {}\nFROM t", "x, ".repeat(100));
         let groups = groups(
             &[bookmark("b", "Report", &long)],
+            &[],
             &[history(&long)],
             &[],
             &ThemeSettings::default(),
@@ -234,7 +262,7 @@ mod tests {
             ("Tangul Dark Rainbow".to_string(), ThemeMode::Dark),
             ("Tangul Light Rainbow".to_string(), ThemeMode::Light),
         ];
-        let groups = groups(&[], &[], &themes, &ThemeSettings::default());
+        let groups = groups(&[], &[], &[], &themes, &ThemeSettings::default());
         let labels: Vec<_> = groups[0].items.iter().map(|i| i.label.as_str()).collect();
         assert!(labels.contains(&"Appearance: follow the system  (current)"));
         assert!(labels.contains(&"Appearance: dark"));

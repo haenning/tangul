@@ -46,11 +46,15 @@ const HINTS: &[Hint] = &[
     },
     Hint {
         title: "Command palette",
-        text: "⌘⇧P searches commands, bookmarks and history.",
+        text: "⌘⇧P searches commands, bookmarks, snippets and history.",
     },
     Hint {
         title: "Bookmarks",
         text: "⌘D bookmarks the query in the editor.",
+    },
+    Hint {
+        title: "Snippets",
+        text: "Type / and a name to insert a saved piece of SQL; try /my-first-snippet.",
     },
     Hint {
         title: "Compare values",
