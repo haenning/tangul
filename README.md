@@ -29,6 +29,13 @@ and stays out of your way.
   last: with `day, status, count(*)` every status is a series, without naming them in
   the query. Hover lists every value, a click pins them to copy. Charts are a view of
   the result and are never stored.
+- **Vectors (pgvector).** Vector cells show their length, norm and first values.
+  Right-click one for the rows nearest to it, the distances from it on one axis (its
+  nearest neighbors and a random sample, true distances, no projection; hide the
+  neighbors to see the sample alone), or the column's profile: dimensions, normalized
+  or not, duplicates. The value viewer gives a vector's numbers and the distances
+  between A and B; the editor warns when an `ORDER BY` distance can't use the
+  column's vector index. Only stored vectors are compared, nothing is embedded.
 - **Copy what you see.** Mark cells, rows or whole columns (click a column name; ⇧-click
   or drag for a rectangle, ⌘-click to take a row out or add it) and copy them, with
   headers if you like; the format pastes cleanly into spreadsheets. Copy as CSV, JSON,

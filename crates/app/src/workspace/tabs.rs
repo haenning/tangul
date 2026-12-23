@@ -2,6 +2,7 @@
 
 use super::*;
 use gpui_kit::base::InteractiveElementExt as _;
+use tangul_assist::vector;
 
 /// The tab strip's scrolling, and the tab it last scrolled into view.
 #[derive(Default)]
@@ -378,6 +379,20 @@ impl Workspace {
                 let Some(conn) = tab.read(cx).conn_id(cx) else {
                     return;
                 };
+                // What the schema tells without the server: vector distances their
+                // index can't serve.
+                if let Some((schema, _)) = self.knowledge.for_conn(conn) {
+                    let warnings = statements
+                        .iter()
+                        .flat_map(|(offset, sql)| {
+                            vector::index_warnings(sql, &schema)
+                                .into_iter()
+                                .map(move |(r, why)| (offset + r.start..offset + r.end, why))
+                        })
+                        .collect();
+                    let generation = *generation;
+                    tab.update(cx, |t, cx| t.set_warnings(generation, warnings, cx));
+                }
                 let request = self.next_id();
                 self.router.checking(request, tab.downgrade(), *generation);
                 self.engine.send(Command::Validate {

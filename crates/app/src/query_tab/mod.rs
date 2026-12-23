@@ -589,6 +589,23 @@ impl QueryTab {
             .update(cx, |e, cx| e.apply_validation(generation, problems, cx));
     }
 
+    /// The editor's warnings from the schema (tests).
+    #[cfg(test)]
+    pub fn editor_warnings(&self, cx: &App) -> Vec<(std::ops::Range<usize>, String)> {
+        self.editor.read(cx).warnings.clone()
+    }
+
+    /// See [`SqlEditor::set_warnings`].
+    pub fn set_warnings(
+        &mut self,
+        generation: u64,
+        warnings: Vec<(std::ops::Range<usize>, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor
+            .update(cx, |e, cx| e.set_warnings(generation, warnings, cx));
+    }
+
     /// See [`ResultView::inspect_selected`].
     pub fn inspect_selected(&mut self, cx: &mut Context<Self>) -> bool {
         self.results.update(cx, |r, cx| r.inspect_selected(cx))

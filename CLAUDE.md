@@ -128,7 +128,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   - `query_tab/`: the SQL editor (`SqlEditor`) over a `ResultView`; an empty editor shows
     feature hints (`query_tab/hints.rs`). A larger feature or a usability win that
     isn't obvious: propose a hint for it
-  - `result_view/`: a result as grid or chart, with filters, sort and paging; knows
+  - `result_view/`: a result as grid or chart (or a distance plot of vectors,
+    `distances.rs`), with filters, sort and paging; knows
     nothing about tabs, so boards and the assistant can reuse it
   - `menu.rs`: the macOS menu bar (tangul, File, Edit), each item an action with
     its key binding (`main.rs`)

@@ -6,8 +6,10 @@
 //! statement starts with a warning comment.
 
 use crate::dialect::{Dialect, literal};
+use crate::lexer::unquote;
 use crate::related::{numeric_type, result_table};
 use crate::schema::SchemaIndex;
+use crate::vector::{Reference, Target};
 
 /// A table column shown in the result.
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +109,15 @@ impl RowEdit {
         self.columns.get(col).is_some_and(Option::is_some)
     }
 
+    pub fn dialect(&self) -> &'static dyn Dialect {
+        self.dialect
+    }
+
+    /// The table as SQL.
+    pub fn table_sql(&self) -> &str {
+        &self.table_sql
+    }
+
     /// Whether rows are matched by primary key.
     pub fn by_primary_key(&self) -> bool {
         self.warning.is_none()
@@ -191,6 +202,29 @@ impl RowEdit {
             Some(v) => literal(self.dialect, v, column.numeric),
             None => "NULL".into(),
         }
+    }
+
+    /// A vector column of the result and the row's vector to compare its rows
+    /// with, with the table's key columns (as SQL): the row by its primary key,
+    /// else (no key, an empty list) the vector's value itself. `None` for a NULL
+    /// or a column that isn't the table's.
+    pub fn vector_target(&self, col: usize, row: &[Option<&str>]) -> Option<(Target, Vec<String>)> {
+        let column = self.columns.get(col)?.as_ref()?;
+        let value = row.get(col).copied().flatten()?;
+        let (reference, keys) = match self.filter(&[row.to_vec()]) {
+            Some(key) if self.by_primary_key() => {
+                let keys = self.key.iter().filter_map(|&k| self.columns[k].as_ref());
+                (Reference::Row(key), keys.map(|c| c.sql.clone()).collect())
+            }
+            _ => (Reference::Value(value.to_string()), Vec::new()),
+        };
+        let target = Target {
+            table: self.table_sql.clone(),
+            column: column.sql.clone(),
+            name: unquote(&column.sql),
+            reference,
+        };
+        Some((target, keys))
     }
 
     /// `DELETE FROM … WHERE <rows>`. `rows` hold all result columns.
@@ -296,6 +330,29 @@ mod tests {
 
     fn cols(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn vector_targets() {
+        let s = sample();
+        let names = cols(&["id", "email", "name"]);
+        let e = row_edit("select id, email, name from app.users", &names, &s).unwrap();
+        let (t, keys) = e
+            .vector_target(1, &[Some("7"), Some("[1,2]"), None])
+            .unwrap();
+        assert_eq!(
+            (t.table.as_str(), t.column.as_str()),
+            ("app.users", "email")
+        );
+        assert_eq!(t.reference, Reference::Row("id = 7".into()));
+        assert_eq!(keys, ["id"]);
+        assert!(e.vector_target(2, &[Some("7"), None, None]).is_none());
+        assert!(e.vector_target(9, &[Some("7")]).is_none());
+        // Without the key: the value itself.
+        let e = row_edit("select email from app.users", &cols(&["email"]), &s).unwrap();
+        let (t, keys) = e.vector_target(0, &[Some("[1,2]")]).unwrap();
+        assert_eq!(t.reference, Reference::Value("[1,2]".into()));
+        assert!(keys.is_empty());
     }
 
     #[test]

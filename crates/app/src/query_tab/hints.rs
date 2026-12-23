@@ -57,6 +57,10 @@ const HINTS: &[Hint] = &[
         text: "Type / and a name to insert a saved piece of SQL; try /my-first-snippet.",
     },
     Hint {
+        title: "Vectors",
+        text: "Right-click a pgvector cell for similar rows, the distances from it, or the column's profile.",
+    },
+    Hint {
         title: "Compare values",
         text: "Press Space on a cell to inspect it, then right-click another and pick Compare with A.",
     },

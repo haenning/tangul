@@ -34,10 +34,12 @@ use gpui_kit::*;
 use tangul_assist::columns::{ColumnFacts, TagKind};
 use tangul_assist::copy;
 use tangul_assist::dialect::Dialect;
+use tangul_assist::dialect::quote_ident;
 use tangul_assist::export::{self, Quoted};
 use tangul_assist::links::{self, ColumnExtension};
 use tangul_assist::mark::{Keys, Mark, tsv};
 use tangul_assist::refine::{ColumnKind, Refine};
+use tangul_assist::vector;
 use tangul_assist::{edit::RowEdit, related::RelatedLink};
 use tangul_core::{ColumnInfo, ResultSet};
 use tangul_data::settings::LineEndings;
@@ -205,7 +207,58 @@ impl ResultsDelegate {
     pub fn cell_link(&self, row: usize, col: usize) -> Option<links::Cell> {
         let value = self.result.cell(row, col).filter(|v| !v.is_empty())?;
         let extension = self.extensions.get(col).and_then(Option::as_ref);
+        if extension.is_none() && self.vector(col).is_some() {
+            // A vector is too long to read: its length and first values.
+            return Some(links::Cell {
+                shown: vector::summary(value),
+                link: None,
+            });
+        }
         Some(links::cell(value, extension))
+    }
+
+    /// What the schema says of a vector column.
+    fn vector(&self, col: usize) -> Option<vector::VectorFacts> {
+        self.facts.get(col)?.as_ref()?.vector
+    }
+
+    /// Looking at the vectors of `col`, from row `row_ix`: similar rows, the
+    /// distances from it, the column's profile. (Label, tab title, SQL): each opens
+    /// and runs in a new tab; no SQL where it can't be made (a NULL, no table).
+    fn vector_queries(&self, row_ix: usize, col: usize) -> Vec<(String, String, Option<String>)> {
+        let (Some(facts), Some(edit)) = (self.vector(col), &self.edit) else {
+            return Vec::new();
+        };
+        let row: Vec<Option<&str>> = (0..self.result.columns().len())
+            .map(|c| self.result.cell(row_ix, c))
+            .collect();
+        let d = edit.dialect();
+        let target = edit.vector_target(col, &row);
+        let similar = target
+            .as_ref()
+            .and_then(|(t, _)| vector::similar_sql(d, t, facts.metric, vector::SIMILAR_ROWS));
+        let plot = target
+            .as_ref()
+            .and_then(|(t, keys)| vector::plot_sql(d, t, facts.metric, keys, facts.rows));
+        // The table's column (the result's may be an alias).
+        let column = self.facts[col].as_ref().map_or("", |f| f.column.as_str());
+        let profile = d.vector_profile_sql(edit.table_sql(), &quote_ident(d, column), facts.ty);
+        let title = |what: &str| format!("{what} {}", edit.table);
+        vec![
+            ("Find similar rows".into(), title("similar"), similar),
+            ("Distances from this row".into(), title("distances"), plot),
+            (format!("Profile of {column}"), title("vectors"), profile),
+        ]
+    }
+
+    fn vector_items(&self, row_ix: usize, col: usize) -> Vec<PopupMenuItem> {
+        self.vector_queries(row_ix, col)
+            .into_iter()
+            .map(|(label, title, sql)| {
+                let event = sql.map(|sql| ResultEvent::OpenRelated { title, sql });
+                self.open_item(label, event)
+            })
+            .collect()
     }
 
     /// Drops the rows but keeps the columns (and their widths, keys, filters): a
@@ -1766,6 +1819,13 @@ impl TableDelegate for ResultsDelegate {
                 );
             }
             menu = menu.separator();
+            let vectors = self.vector_items(row_ix, col);
+            if !vectors.is_empty() {
+                menu = vectors
+                    .into_iter()
+                    .fold(menu.label("Vectors"), PopupMenu::item)
+                    .separator();
+            }
         }
         let all_cols: Vec<usize> = (0..n_cols).collect();
         let cell = |r, c| self.result.cell(r, c);
@@ -2557,6 +2617,106 @@ mod tests {
             d.copy_as(CopyAs::Csv, true, &marked, None).as_deref(),
             Some("id,note")
         );
+    }
+
+    #[test]
+    fn vector_cells_show_a_summary_and_offer_their_queries() {
+        use tangul_assist::columns::column_facts;
+        let mut d = ResultsDelegate::default();
+        d.reset(vec![
+            ColumnInfo { name: "id".into() },
+            ColumnInfo { name: "e".into() },
+        ]);
+        let mut batch = RowBatch::default();
+        for row in [[Some("1"), Some("[0.6,0.8,0,0]")], [Some("2"), None]] {
+            row.into_iter().for_each(|c| batch.push_cell(c));
+            batch.finish_row();
+        }
+        d.result.append(batch);
+        let column = |name: &str, data_type: &str, primary_key| ColumnMeta {
+            schema: "public".into(),
+            table: "docs".into(),
+            name: name.into(),
+            data_type: data_type.into(),
+            primary_key,
+            ..Default::default()
+        };
+        let info = SchemaInfo {
+            tables: vec![TableInfo {
+                schema: "public".into(),
+                name: "docs".into(),
+                row_estimate: Some(1_000_000),
+                ..Default::default()
+            }],
+            columns: vec![
+                column("id", "integer", true),
+                column("e", "vector(4)", false),
+            ],
+            indexes: vec![tangul_core::IndexInfo {
+                schema: "public".into(),
+                table: "docs".into(),
+                name: "docs_e".into(),
+                columns: vec!["e".into()],
+                opclasses: vec!["vector_l2_ops".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let schema = SchemaIndex::new(
+            info,
+            dialect_for(DriverKind::Postgres),
+            Some("public".into()),
+        );
+        let (sql, names) = (
+            "select id, e from docs",
+            ["id".to_string(), "e".to_string()],
+        );
+        d.edit = row_edit(sql, &names, &schema);
+        d.set_facts(column_facts(sql, &names, &schema));
+
+        let shown = d.cell_link(0, 1).unwrap();
+        assert_eq!(
+            shown.shown.as_deref(),
+            Some("4d · ‖v‖ 1.00 · [0.600, 0.800, 0, …]")
+        );
+        assert_eq!(shown.link, None);
+        assert_eq!(d.cell_link(0, 0).unwrap().shown, None, "not a vector");
+        assert!(d.vector_queries(0, 0).is_empty());
+
+        let queries = d.vector_queries(0, 1);
+        let labels: Vec<&str> = queries.iter().map(|(l, _, _)| l.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Find similar rows",
+                "Distances from this row",
+                "Profile of e"
+            ]
+        );
+        let (_, title, similar) = &queries[0];
+        assert_eq!(title, "similar docs");
+        // By the index's distance, the row by its key.
+        let similar = similar.as_deref().unwrap();
+        assert!(
+            similar.contains("ORDER BY e <-> (SELECT e FROM docs WHERE id = 1)"),
+            "{similar}"
+        );
+        let plot = queries[1].2.as_deref().unwrap();
+        assert!(
+            plot.starts_with("-- Distances (L2 distance)") && plot.contains("TABLESAMPLE"),
+            "{plot}"
+        );
+        assert!(queries[2].2.as_deref().unwrap().contains("vector_norm(e)"));
+        // A NULL has no vector to compare with; its column still has a profile.
+        let queries = d.vector_queries(1, 1);
+        assert_eq!(
+            (queries[0].2.is_none(), queries[1].2.is_none()),
+            (true, true)
+        );
+        assert!(queries[2].2.is_some());
+        // Without a table to query, nothing.
+        d.edit = None;
+        assert!(d.vector_queries(0, 1).is_empty());
     }
 
     #[test]

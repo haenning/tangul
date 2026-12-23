@@ -5906,3 +5906,208 @@ fn a_snippet_in_the_panel_goes_in_at_the_cursor(cx: &mut TestAppContext) {
         assert_eq!(t.cursor(cx), 1 + FIRST_SNIPPET.len());
     });
 }
+
+/// Vector facts for column `col` of `tab`'s result (a `vector(2)` column).
+fn vector_column(tab: &Entity<QueryTab>, col: usize, cx: &mut TestAppContext) {
+    use tangul_assist::columns::ColumnFacts;
+    use tangul_assist::vector::{Metric, VectorFacts, VectorKind, VectorType};
+    let facts = ColumnFacts {
+        table: "t".into(),
+        column: "doc".into(),
+        data_type: "vector(2)".into(),
+        vector: Some(VectorFacts {
+            ty: VectorType {
+                kind: VectorKind::Dense,
+                dims: Some(2),
+            },
+            metric: Metric::Cosine,
+            rows: None,
+        }),
+        ..Default::default()
+    };
+    let mut all = vec![None; col + 1];
+    all[col] = Some(facts);
+    cx.update(|cx| tab.update(cx, |t, cx| t.set_row_actions(vec![], None, all, cx)));
+}
+
+#[gpui_kit::test]
+fn the_viewer_tells_a_vectors_numbers_and_its_distances_to_b(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let rows = [[Some("1"), Some("[3,4]")], [Some("2"), Some("[0,1]")]];
+    let tab = tab_with_rows(handle, &workspace, &rows, cx);
+    vector_column(&tab, 1, cx);
+    // Not for other columns.
+    step(handle, cx, |window, cx| {
+        click_cell(window, 0, 0, Modifiers::default(), cx)
+    });
+    step(handle, cx, |window, cx| window.press("space", cx));
+    step(handle, cx, |window, cx| {
+        assert!(viewer_open(&workspace, cx));
+        assert!(window.try_find("vector-line").is_none());
+        window.press("space", cx);
+    });
+    step(handle, cx, |window, cx| {
+        click_cell(window, 0, 1, Modifiers::default(), cx)
+    });
+    step(handle, cx, |window, cx| window.press("space", cx));
+    step(handle, cx, |window, cx| {
+        assert_eq!(value_a(&workspace, cx), Some(Some("[3,4]".into())));
+        assert!(window.find("vector-line").visible());
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        click_cell(window, 1, 1, alt, cx);
+    });
+    step(handle, cx, |window, _| {
+        assert!(window.find("compare-changes").visible());
+        assert!(window.find("vector-line").visible());
+    });
+}
+
+/// A tab showing the result of `sql`: columns `part`, `distance`, `id`.
+fn tab_with_distances(
+    handle: WindowHandle<Root>,
+    workspace: &Entity<Workspace>,
+    sql: &str,
+    cx: &mut TestAppContext,
+) -> Entity<QueryTab> {
+    cx.update_window(handle.into(), |_, window, cx| {
+        let tab = workspace.update(cx, |ws, cx| ws.add_tab(sql, window, cx));
+        tab.update(cx, |t, cx| {
+            t.started(QueryId(1), sql, cx);
+            let col = |n: &str| ColumnInfo { name: n.into() };
+            let columns = vec![col("part"), col("distance"), col("id")];
+            t.on_query_event(QueryEvent::Exec(ExecEvent::ResultStart(columns)), cx);
+            let mut batch = RowBatch::default();
+            for (part, d, id) in [
+                ("neighbor", "0", "1"),
+                ("neighbor", "0.1", "2"),
+                ("sample", "0.5", "3"),
+                ("sample", "0.9", "4"),
+            ] {
+                [part, d, id]
+                    .into_iter()
+                    .for_each(|c| batch.push_cell(Some(c)));
+                batch.finish_row();
+            }
+            t.on_query_event(QueryEvent::Exec(ExecEvent::Rows(batch)), cx);
+            t.on_query_event(
+                QueryEvent::Finished {
+                    elapsed: Default::default(),
+                    error: None,
+                    error_position: None,
+                    in_transaction: false,
+                    cancelled: false,
+                },
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        tab
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn distances_show_as_a_plot_the_neighbors_optional(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let sql = "-- Distances (cosine distance) of e from the row id = 1: …\nselect 1";
+    tab_with_distances(handle, &workspace, sql, cx);
+    step(handle, cx, |window, cx| {
+        assert!(window.find("distance-plot").visible());
+        assert!(window.find("plot-near").visible());
+        assert!(window.find("plot-sample").visible());
+        window.click("plot-neighbors", cx);
+    });
+    step(handle, cx, |window, cx| {
+        // The representative slice alone.
+        assert!(window.try_find("plot-near").is_none());
+        assert!(window.find("plot-sample").visible());
+        window.click("plot-log", cx);
+    });
+    step(handle, cx, |window, cx| {
+        assert!(window.find("distance-plot").visible());
+        window.click("plot-table", cx);
+    });
+    step(handle, cx, |window, cx| {
+        assert!(window.try_find("distance-plot").is_none());
+        window.click("plot-show", cx);
+    });
+    step(handle, cx, |window, _| {
+        assert!(window.find("distance-plot").visible())
+    });
+}
+
+#[gpui_kit::test]
+fn the_same_columns_from_another_query_stay_a_table(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    tab_with_distances(handle, &workspace, "select part, distance, id from d", cx);
+    step(handle, cx, |window, _| {
+        assert!(window.try_find("distance-plot").is_none());
+        assert!(window.try_find("plot-show").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn the_editor_warns_of_a_distance_its_index_cant_serve(cx: &mut TestAppContext) {
+    use tangul_core::{ColumnMeta, IndexInfo, SchemaInfo, TableInfo};
+    let (handle, workspace) = open(cx);
+    let column = |name: &str, data_type: &str| ColumnMeta {
+        schema: "public".into(),
+        table: "docs".into(),
+        name: name.into(),
+        data_type: data_type.into(),
+        ..Default::default()
+    };
+    let info = SchemaInfo {
+        tables: vec![TableInfo {
+            schema: "public".into(),
+            name: "docs".into(),
+            ..Default::default()
+        }],
+        columns: vec![column("id", "integer"), column("emb", "vector(3)")],
+        indexes: vec![IndexInfo {
+            schema: "public".into(),
+            table: "docs".into(),
+            name: "docs_emb".into(),
+            columns: vec!["emb".into()],
+            method: Some("hnsw".into()),
+            opclasses: vec!["vector_cosine_ops".into()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let tab = step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            shop_for_the_assistant(ws, cx);
+            ws.active_db = Some("db".into());
+            ws.active_user = Some("app".into());
+            let tab = ws.add_tab("", window, cx);
+            let conn = tab.read(cx).conn_id(cx).expect("on a connection");
+            ws.set_schema("app", conn, info);
+            tab
+        })
+    });
+    let sql = "SELECT * FROM docs ORDER BY emb <-> '[1,2,3]' LIMIT 5";
+    step(handle, cx, |window, cx| {
+        QueryTab::insert_item(&tab, sql, Vec::new(), window, cx)
+    });
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    let warnings = cx.update(|cx| tab.read(cx).editor_warnings(cx));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(&sql[warnings[0].0.clone()], "<->");
+    assert!(
+        warnings[0]
+            .1
+            .starts_with("The index docs_emb orders by cosine distance")
+    );
+    // The next check finds it again.
+    step(handle, cx, |window, cx| {
+        QueryTab::insert_item(&tab, " ", Vec::new(), window, cx)
+    });
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| tab.read(cx).editor_warnings(cx)).len(), 1);
+}
