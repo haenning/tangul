@@ -4,7 +4,8 @@
 # on purpose: these are throwaway dev databases.
 services:
   postgres:
-    image: postgres:16
+    # postgres:16 with pgvector.
+    image: pgvector/pgvector:pg16
     # Statement statistics for the Queries performance board.
     command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
     environment:

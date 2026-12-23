@@ -18,7 +18,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   `perf`, their SQL per database in `dialect/<db>/perf.rs`, offered by what the server
   has; links in results, web addresses and column extensions: `links`; the `/name` of a
   snippet being typed and what replaces it: `snippets`; the tables of a query and what
-  it does with them, for lists: `gist`); put testable
+  it does with them, for lists: `gist`; stored vectors (pgvector): read, compared, the
+  SQL to look at them and distance queries their index can't serve: `vector`); put testable
   logic here
 - `crates/tunnel`: SSH tunnels
 - `crates/data`: everything stored on disk, no UI (profiles; their secrets in one

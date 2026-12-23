@@ -48,6 +48,9 @@ if ! listening $PG_PORT; then
         $SUDO pg_createcluster "$version" tangul -p $PG_PORT \
             -o shared_preload_libraries=pg_stat_statements -- --auth=trust >/dev/null
     fi
+    # pgvector, as the Docker image has it (Ubuntu's may be older: no halfvec).
+    dpkg -s "postgresql-$version-pgvector" >/dev/null 2>&1 ||
+        $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "postgresql-$version-pgvector" >/dev/null
     $SUDO pg_ctlcluster "$version" tangul start
     wait_for $PG_PORT
 fi
