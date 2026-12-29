@@ -51,7 +51,8 @@ and stays out of your way.
   repeat get a hint to bookmark them, and a bookmarked query shows its name when it
   runs.
 - **Snippets.** Type `/` and a name to insert a piece of SQL you saved (Edit → Save as
-  Snippet…); `$0` in it marks where the cursor lands.
+  Snippet…); `$0` in it marks where the cursor lands. Its description, taken from the
+  comments above the SQL, explains it in the lists and is never inserted.
 - **Watch a query over time.** Schedule a bookmarked query (every 5 minutes up to once
   a day) and tangul runs it quietly in the background, read-only, and charts how long
   it took and how many rows it returned.

@@ -161,7 +161,7 @@ impl Workspace {
             TabItem::Board(b) => Some(PinnedTab::Board {
                 board_id: b.read(cx).board().id.clone(),
             }),
-            TabItem::File(_) | TabItem::AiSettings(_) => None,
+            TabItem::File(_) | TabItem::AiSettings(_) | TabItem::Snippet(_) => None,
         }
     }
 

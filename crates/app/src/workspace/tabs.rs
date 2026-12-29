@@ -2,6 +2,7 @@
 
 use super::*;
 use gpui_kit::base::InteractiveElementExt as _;
+use tangul_core::snippet::Snippet;
 
 /// The tab strip's scrolling, and the tab it last scrolled into view.
 #[derive(Default)]
@@ -135,29 +136,35 @@ impl Workspace {
         let Some(tab) = self.tabs.get(ix).cloned() else {
             return;
         };
-        if let Some(file) = tab.file().filter(|_| tab.has_unsaved_changes(cx)) {
-            self.ask_to_save(file.clone(), window, cx);
+        if tab.has_unsaved_changes(cx) {
+            self.ask_to_save(tab, window, cx);
             return;
         }
         self.remove_tab(ix, window, cx);
     }
 
-    /// Closing a file tab with unsaved changes: save, discard or keep the tab.
+    /// Closing a tab with unsaved changes: save, discard or keep the tab.
     pub(super) fn ask_to_save(
         &mut self,
-        tab: Entity<FileTab>,
+        tab: TabItem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let workspace = cx.entity().downgrade();
-        let name = tab.read(cx).title.clone();
-        let id = tab.read(cx).id;
+        let (name, id) = (tab.title(cx), tab.id(cx));
         // Closes the tab (if it is still there) once the dialog is answered.
         let close = move |save: bool| {
             let (workspace, tab) = (workspace.clone(), tab.clone());
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 window.close_dialog(cx);
-                if save && !tab.update(cx, |t, cx| t.save(window, cx)) {
+                if save && !tab.save(window, cx) {
+                    // The tab says why.
+                    let _ = workspace.update(cx, |ws, cx| {
+                        if let Some(ix) = ws.tab_index(id, cx) {
+                            ws.tabs.set_active(ix);
+                            cx.notify();
+                        }
+                    });
                     return;
                 }
                 let _ = workspace.update(cx, |ws, cx| {
@@ -446,7 +453,15 @@ impl Workspace {
                 let existing = tab.read(cx).bookmark_id.clone();
                 self.open_bookmark_dialog(existing, sql.clone(), Some(tab.clone()), window, cx);
             }
-            TabEvent::SaveSnippet(sql) => self.open_snippet_dialog(None, sql.clone(), window, cx),
+            TabEvent::SaveSnippet { description, sql } => {
+                let draft = Snippet {
+                    description: description.clone(),
+                    sql: sql.clone(),
+                    database_id: self.active_db.clone(),
+                    ..Snippet::default()
+                };
+                self.open_snippet(draft, window, cx)
+            }
             TabEvent::Refine { sql, append } => self.execute_derived(tab, sql, *append, cx),
             TabEvent::OpenTable { schema, table } => {
                 // On the tab's connection, like related rows.
@@ -674,12 +689,16 @@ impl Workspace {
                 icon.xsmall().text_color(color).into_any_element()
             });
             let dirty = tab.is_dirty(cx);
-            // Settings files carry an icon instead: muted while saved, in the
-            // text color with unsaved changes.
-            let settings = tab
-                .file()
-                .is_some_and(|f| f.read(cx).kind() != FileKind::Theme);
-            let label: SharedString = if dirty && !settings {
+            // Settings files and snippets carry an icon instead: muted while saved,
+            // in the text color with unsaved changes.
+            let own_icon = match tab {
+                TabItem::File(f) if f.read(cx).kind() != FileKind::Theme => {
+                    Some(Icon::new(IconName::Settings))
+                }
+                TabItem::Snippet(_) => Some(Icon::new(Lucide::SquareSlash)),
+                _ => None,
+            };
+            let label: SharedString = if dirty && own_icon.is_none() {
                 format!("{title} •").into()
             } else {
                 title
@@ -698,13 +717,10 @@ impl Workspace {
                 .min_w_0()
                 .children(status)
                 .when(pinned, |this| this.child(Icon::new(Lucide::Pin).xsmall()))
-                .when(settings, |this| {
-                    this.child(Icon::new(IconName::Settings).xsmall().text_color(if dirty {
-                        active_fg
-                    } else {
-                        muted
-                    }))
-                })
+                .children(own_icon.map(|icon| {
+                    icon.xsmall()
+                        .text_color(if dirty { active_fg } else { muted })
+                }))
                 // A board tile's own tab.
                 .when(from_tile, |this| {
                     this.child(Icon::new(Lucide::LayoutDashboard).xsmall())

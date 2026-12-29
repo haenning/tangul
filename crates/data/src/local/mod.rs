@@ -171,6 +171,7 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE UNIQUE INDEX snippets_name ON snippets (ifnull(database_id, ''), name);",
     snippets::FIRST,
+    snippets::FIRST_DESCRIBED,
 ];
 
 pub struct Local {

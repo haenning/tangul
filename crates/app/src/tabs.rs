@@ -11,6 +11,7 @@ use crate::ai_settings::AiSettingsTab;
 use crate::board::BoardTab;
 use crate::file_tab::FileTab;
 use crate::query_tab::QueryTab;
+use crate::snippet_tab::SnippetTab;
 
 /// What a tab shows.
 #[derive(Clone, PartialEq)]
@@ -21,6 +22,8 @@ pub enum TabItem {
     AiSettings(Entity<AiSettingsTab>),
     /// A board: its tiles' results, refreshed together; one tab per board.
     Board(Entity<BoardTab>),
+    /// A snippet being edited; one tab per snippet.
+    Snippet(Entity<SnippetTab>),
 }
 
 impl TabItem {
@@ -30,6 +33,7 @@ impl TabItem {
             TabItem::File(t) => t.read(cx).id,
             TabItem::AiSettings(t) => t.read(cx).id,
             TabItem::Board(t) => t.read(cx).id,
+            TabItem::Snippet(t) => t.read(cx).id,
         }
     }
 
@@ -39,6 +43,7 @@ impl TabItem {
             TabItem::File(t) => t.read(cx).title.clone(),
             TabItem::AiSettings(t) => t.read(cx).title.clone(),
             TabItem::Board(t) => t.read(cx).title.clone(),
+            TabItem::Snippet(t) => t.read(cx).title(),
         }
     }
 
@@ -70,6 +75,13 @@ impl TabItem {
         }
     }
 
+    pub fn snippet(&self) -> Option<&Entity<SnippetTab>> {
+        match self {
+            TabItem::Snippet(t) => Some(t),
+            _ => None,
+        }
+    }
+
     /// Belongs to a database (query and board tabs); the others go along when
     /// another database is shown, and are never kept between runs.
     pub fn of_database(&self) -> bool {
@@ -81,6 +93,17 @@ impl TabItem {
         match self {
             TabItem::Query(_) | TabItem::AiSettings(_) | TabItem::Board(_) => false,
             TabItem::File(t) => t.read(cx).has_unsaved_changes(cx),
+            TabItem::Snippet(t) => t.read(cx).has_unsaved_changes(cx),
+        }
+    }
+
+    /// Saves what [`Self::has_unsaved_changes`] is about; `false` if that failed
+    /// (the tab or a notification says why).
+    pub fn save(&self, window: &mut Window, cx: &mut App) -> bool {
+        match self {
+            TabItem::Query(_) | TabItem::AiSettings(_) | TabItem::Board(_) => true,
+            TabItem::File(t) => t.update(cx, |t, cx| t.save(window, cx)),
+            TabItem::Snippet(t) => t.update(cx, |t, cx| t.save(window, cx)),
         }
     }
 
@@ -93,6 +116,7 @@ impl TabItem {
                 t.in_transaction() || t.tile_changed(cx)
             }
             TabItem::File(t) => t.read(cx).has_unsaved_changes(cx),
+            TabItem::Snippet(t) => t.read(cx).has_unsaved_changes(cx),
             TabItem::AiSettings(_) | TabItem::Board(_) => false,
         }
     }
@@ -103,6 +127,7 @@ impl TabItem {
             TabItem::File(t) => FileTab::focus(t, window, cx),
             TabItem::AiSettings(t) => AiSettingsTab::focus(t, window, cx),
             TabItem::Board(t) => BoardTab::focus(t, window, cx),
+            TabItem::Snippet(t) => SnippetTab::focus(t, window, cx),
         }
     }
 
@@ -112,6 +137,7 @@ impl TabItem {
             TabItem::File(t) => t.clone().into(),
             TabItem::AiSettings(t) => t.clone().into(),
             TabItem::Board(t) => t.clone().into(),
+            TabItem::Snippet(t) => t.clone().into(),
         }
     }
 }

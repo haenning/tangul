@@ -15,6 +15,15 @@ pub(super) const FIRST: &str = "INSERT INTO snippets (id, name, description, sql
 -- $0 marks where the cursor lands after inserting.
 SELECT $0');";
 
+/// The first snippet's explanation out of its SQL, into its description (which is
+/// never inserted), unless it was edited.
+pub(super) const FIRST_DESCRIBED: &str = "UPDATE snippets
+    SET sql = 'SELECT $0', description = 'How snippets work: type / and a name in the editor to insert its SQL.
+Save your own: select SQL, then Edit → Save as Snippet….
+$0 in the SQL marks where the cursor lands. This description is never inserted.'
+    WHERE id = 'my-first-snippet' AND description = 'How snippets work'
+      AND sql LIKE '-- my-first-snippet: type /my-first-snippet %SELECT $0';";
+
 impl Local {
     /// Every snippet, of every database, by name.
     pub fn snippets(&self) -> Vec<Snippet> {
@@ -110,12 +119,24 @@ mod tests {
         let first = l.snippet("my-first-snippet").unwrap();
         assert_eq!(first.name, "my-first-snippet");
         assert_eq!(first.database_id, None);
-        assert!(first.sql.contains("type /my-first-snippet"));
-        assert!(first.sql.ends_with("SELECT $0"));
+        assert!(first.description.starts_with("How snippets work: "));
+        // The explanation isn't inserted.
+        assert_eq!(first.sql, "SELECT $0");
         l.delete_snippet("my-first-snippet").unwrap();
         // Migrations don't run again.
         l.migrate().unwrap();
         assert!(l.snippets().is_empty());
+    }
+
+    #[test]
+    fn an_edited_first_snippet_is_kept() {
+        let l = Local::in_memory();
+        let mut edited = l.snippet("my-first-snippet").unwrap();
+        edited.description = "How snippets work".into();
+        edited.sql = "-- mine\nSELECT $0".into();
+        l.upsert_snippet(&edited).unwrap();
+        l.conn.execute_batch(FIRST_DESCRIBED).unwrap();
+        assert_eq!(l.snippet("my-first-snippet"), Some(edited));
     }
 
     #[test]

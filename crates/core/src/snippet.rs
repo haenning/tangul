@@ -7,6 +7,7 @@ pub struct Snippet {
     pub id: String,
     /// What follows `/` in the editor: see [`valid_name`].
     pub name: String,
+    /// What it is for: shown where snippets are listed, never inserted.
     pub description: String,
     pub sql: String,
     /// Database the snippet belongs to; `None` offers it for every database.

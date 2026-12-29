@@ -61,8 +61,11 @@ pub enum TabEvent {
     /// The user wants to save the editor's SQL as a bookmark.
     Bookmark(String),
     /// The user wants to save this SQL (the selection or the statement under the
-    /// cursor) as a snippet.
-    SaveSnippet(String),
+    /// cursor) as a snippet, described by the comments above it.
+    SaveSnippet {
+        description: String,
+        sql: String,
+    },
     /// Save the query and the chart shown to the tab's board tile.
     SaveToBoard,
     /// Open (and run) a query for rows related to the selected ones, on this tab's
@@ -487,12 +490,16 @@ impl QueryTab {
     /// under the cursor; without a connection the whole text).
     fn save_snippet(&mut self, _: &SaveSnippet, _: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
-        let sql = match self.conn.as_ref().map(|c| c.read(cx).dialect()) {
-            Some(dialect) => editor.run_text(dialect, cx),
-            None => Some(editor.text(cx)),
+        let (sql, lexing) = match self.conn.as_ref().map(|c| c.read(cx).dialect()) {
+            Some(dialect) => (editor.run_text(dialect, cx), dialect.lexing()),
+            None => (Some(editor.text(cx)), Default::default()),
         };
         if let Some(sql) = sql.filter(|s| !s.trim().is_empty()) {
-            cx.emit(TabEvent::SaveSnippet(sql.trim().to_string()));
+            let (description, sql) = tangul_assist::snippets::split_description(sql.trim(), lexing);
+            cx.emit(TabEvent::SaveSnippet {
+                description,
+                sql: sql.to_string(),
+            });
         }
     }
 
