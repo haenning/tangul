@@ -161,7 +161,7 @@ struct OpenTab {
 pub struct TabGroup {
     pub id: u64,
     pub name: SharedString,
-    /// Which of the theme's statement colors, in turn.
+    /// Which of the theme's group colors, in turn.
     pub color: usize,
     /// Only the selected tab of a collapsed group shows.
     pub collapsed: bool,

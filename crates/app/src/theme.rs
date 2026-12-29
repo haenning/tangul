@@ -201,6 +201,23 @@ pub fn statement_colors(cx: &App) -> Vec<Hsla> {
     rainbow(&current(cx).charts)
 }
 
+/// Colors for tab groups, one each in turn: [`statement_colors`] in an order that
+/// keeps groups next to each other apart as light backgrounds.
+pub fn group_colors(cx: &App) -> Vec<Hsla> {
+    apart(&statement_colors(cx))
+}
+
+/// `colors` (neighbors look alike) in jumps, the first (red, in our themes) last.
+fn apart(colors: &[Hsla]) -> Vec<Hsla> {
+    let n = colors.len();
+    // A step that shares no factor with `n` comes by every color once.
+    let step = [3, 2]
+        .into_iter()
+        .find(|s| !n.is_multiple_of(*s))
+        .unwrap_or(1);
+    (1..=n).map(|i| colors[i * step % n]).collect()
+}
+
 /// [`statement_colors`] of a theme's chart colors.
 fn rainbow(charts: &[Rgb]) -> Vec<Hsla> {
     if charts.len() > 1 {
@@ -542,6 +559,27 @@ pub fn config(theme: &ThemeFile) -> ThemeConfig {
 mod tests {
     use super::*;
     use gpui_kit::BorrowAppContext as _;
+
+    #[test]
+    fn group_colors_jump_through_the_palette() {
+        let order = |n: usize| -> Vec<usize> {
+            let colors: Vec<Hsla> = (0..n)
+                .map(|i| gpui_kit::hsla(i as f32 / 100., 1., 0.5, 1.))
+                .collect();
+            apart(&colors)
+                .iter()
+                .map(|c| colors.iter().position(|o| o == c).unwrap())
+                .collect()
+        };
+        assert_eq!(order(7), [3, 6, 2, 5, 1, 4, 0]);
+        assert_eq!(order(8), [3, 6, 1, 4, 7, 2, 5, 0]);
+        // Every color comes up, however many there are.
+        for n in 1..=12 {
+            let mut all = order(n);
+            all.sort();
+            assert_eq!(all, (0..n).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn statements_go_through_a_rainbow() {
