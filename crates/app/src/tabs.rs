@@ -328,15 +328,30 @@ impl Tabs {
         self.open.get(ix).is_some_and(|t| t.pinned)
     }
 
+    /// Pins or unpins the tab at `ix`. The pinned tabs stand left of the others: a
+    /// newly pinned one is the last of them, an unpinned one the first after them.
+    /// A pinned tab is in no group.
     pub fn toggle_pin(&mut self, ix: usize) {
-        if let Some(t) = self.open.get_mut(ix) {
-            t.pinned = !t.pinned;
+        if ix >= self.open.len() {
+            return;
         }
+        let mut tab = self.open.remove(ix);
+        tab.pinned = !tab.pinned;
+        tab.group = None;
+        let to = self.open.iter().filter(|t| t.pinned).count();
+        self.open.insert(to, tab);
+        self.active = if self.active == ix {
+            to
+        } else {
+            let without = self.active - usize::from(ix < self.active);
+            without + usize::from(to <= without)
+        };
+        self.drop_empty_groups();
     }
 
     pub fn pin(&mut self, ix: usize) {
-        if let Some(t) = self.open.get_mut(ix) {
-            t.pinned = true;
+        if !self.is_pinned(ix) {
+            self.toggle_pin(ix);
         }
     }
 
@@ -364,7 +379,8 @@ impl Tabs {
         )
     }
 
-    /// Adds `tabs` (taken from another database's tabs) at the end; with
+    /// Adds `tabs` (taken from another database's tabs) at the end (pinned ones after
+    /// the pinned tabs); with
     /// `activate`, the first of them becomes the active tab.
     pub fn adopt(&mut self, tabs: Vec<UnboundTab>, activate: bool) {
         let first = self.open.len();
@@ -377,6 +393,12 @@ impl Tabs {
         if activate && any {
             self.active = first;
         }
+        // Pinned ones among them go to the pinned tabs.
+        let active = self.active().cloned();
+        self.open.sort_by_key(|t| !t.pinned);
+        self.active = active
+            .and_then(|a| self.open.iter().position(|t| t.item == a))
+            .unwrap_or(0);
     }
 
     pub fn middle_pressed(&mut self, id: TabId) {

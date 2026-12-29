@@ -265,6 +265,8 @@ impl Workspace {
             .is_some_and(|t| t.read(cx).board_tile.is_some());
         if let Some(ix) = self.tab_index(id, cx).filter(|_| !from_tile) {
             self.tabs.toggle_pin(ix);
+            // It may have moved the selected tab out of view.
+            self.tab_strip.revealed.set(None);
             self.save_pinned_tabs(cx);
             cx.notify();
         }

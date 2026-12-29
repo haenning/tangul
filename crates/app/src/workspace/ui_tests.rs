@@ -3726,11 +3726,11 @@ fn pinned_tabs_are_kept_per_database(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(
             tab_titles(&workspace, cx),
-            ["*Signups", "scratch", "*Growth", "*AI settings"]
+            ["*Signups", "*Growth", "*AI settings", "scratch"]
         )
     });
     step(handle, cx, |window, cx| show_db(&workspace, 2, window, cx));
-    cx.update(|cx| assert_eq!(tab_titles(&workspace, cx), ["Orders", "*AI settings"]));
+    cx.update(|cx| assert_eq!(tab_titles(&workspace, cx), ["*AI settings", "Orders"]));
 }
 
 #[gpui_kit::test]
@@ -5992,6 +5992,53 @@ fn a_snippet_opens_for_editing_without_a_query_tab(cx: &mut TestAppContext) {
             // Deleting it closes its tab.
             ws.delete_snippet("my-first-snippet", window, cx);
             assert!(opened(ws, cx).is_empty());
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn pinned_tabs_stand_left_of_the_others(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            while !ws.tabs.is_empty() {
+                ws.remove_tab(0, window, cx);
+            }
+            for title in ["a", "b", "c", "d"] {
+                ws.open_sql(title, "", window, cx);
+            }
+            ws.tabs.join_group(1, "g");
+            ws.tabs.join_group(2, "g");
+            ws.tabs.set_active(0);
+            // Pins or unpins `title`; the order then, and that "a" stays selected.
+            let mut toggle = |title: &str, expected: &[&str]| {
+                let id = ws
+                    .tabs
+                    .items()
+                    .find(|t| t.title(cx) == title)
+                    .unwrap()
+                    .id(cx);
+                ws.toggle_tab_pin(id, cx);
+                let titles: Vec<String> = ws
+                    .tabs
+                    .items()
+                    .enumerate()
+                    .map(|(ix, t)| {
+                        let pin = if ws.tabs.is_pinned(ix) { "*" } else { "" };
+                        format!("{pin}{}", t.title(cx))
+                    })
+                    .collect();
+                assert_eq!(titles, expected);
+                assert_eq!(ws.tabs.active().unwrap().title(cx), "a");
+            };
+            toggle("d", &["*d", "a", "b", "c"]);
+            // Out of its group, after the tab pinned before it.
+            toggle("c", &["*d", "*c", "a", "b"]);
+            toggle("a", &["*d", "*c", "*a", "b"]);
+            toggle("d", &["*c", "*a", "d", "b"]);
+            toggle("a", &["*c", "a", "d", "b"]);
+            assert!(ws.tabs.group_of(0).is_none());
+            assert!(ws.tabs.group_of(3).is_some());
         })
     });
 }
