@@ -5,7 +5,9 @@ use std::ops::Range;
 
 use tangul_core::snippet::{CURSOR, Snippet, is_name_char};
 
+use crate::ai_view::is_marked;
 use crate::lexer::{Lexing, TokenKind, tokenize_with};
+use crate::suggest::one_line;
 
 /// The `/name` the cursor is at the end of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,8 +134,52 @@ pub fn expand(sql: &str, slash: usize, snippet: &Snippet) -> (String, usize) {
     (text, cursor)
 }
 
+/// SQL to be saved as a snippet, split into what the comments above it say (its
+/// description, without the comment signs) and the SQL below them. Comments that
+/// change what runs stay in the SQL: `-- ai view`, hints (`/*+ … */`) and MySQL's
+/// `/*! … */`. So do comments with no SQL below them, and any further down.
+pub fn split_description(sql: &str, lexing: Lexing) -> (String, &str) {
+    let mut lines: Vec<&str> = Vec::new();
+    if !is_marked(sql) {
+        for t in tokenize_with(sql, lexing) {
+            let text = t.text(sql);
+            match t.kind {
+                TokenKind::Space => {}
+                TokenKind::Comment if !text.starts_with("/*+") && !text.starts_with("/*!") => {
+                    lines.extend(comment_lines(text));
+                }
+                _ => return (lines.join("\n").trim().to_string(), &sql[t.start..]),
+            }
+        }
+    }
+    (String::new(), sql)
+}
+
+/// The lines of a comment without its signs.
+fn comment_lines(comment: &str) -> Vec<&str> {
+    match comment.strip_prefix("/*") {
+        Some(block) => block
+            .strip_suffix("*/")
+            .unwrap_or(block)
+            .lines()
+            .map(|l| l.trim().trim_start_matches('*').trim())
+            .collect(),
+        None => vec![comment.trim_start_matches(['-', '#']).trim()],
+    }
+}
+
+/// What a list says about a snippet, on one line: its description, else the start
+/// of its SQL.
+pub fn summary(snippet: &Snippet) -> String {
+    if snippet.description.trim().is_empty() {
+        preview(&snippet.sql).to_string()
+    } else {
+        one_line(&snippet.description, usize::MAX)
+    }
+}
+
 /// The first line of a snippet's SQL that isn't a comment or empty, for the menu.
-pub fn preview(sql: &str) -> &str {
+fn preview(sql: &str) -> &str {
     sql.lines()
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("--"))
@@ -247,6 +293,56 @@ mod tests {
         assert_eq!((out.as_str(), at), ("-- $0 here\n/* $0 */ x ''", 23));
         let (out, at) = expand("/s", 0, &snippet("-- only $0"));
         assert_eq!((out.as_str(), at), ("-- only $0", 10));
+    }
+
+    #[test]
+    fn comments_above_the_sql_become_the_description() {
+        let split = |sql| {
+            let (description, sql) = split_description(sql, Lexing::default());
+            (description, sql.to_string())
+        };
+        let is = |description: &str, sql: &str| (description.to_string(), sql.to_string());
+        assert_eq!(split("select 1"), is("", "select 1"));
+        assert_eq!(
+            split("-- Biggest tables\n--\n-- by size\n\nselect 1 -- one\n-- end"),
+            is("Biggest tables\n\nby size", "select 1 -- one\n-- end")
+        );
+        assert_eq!(
+            split("/*\n * Locks\n * held now\n */\nselect 1"),
+            is("Locks\nheld now", "select 1")
+        );
+        // What changes how it runs stays, and so do comments alone.
+        for sql in [
+            "-- ai view\nselect 1",
+            "/*+ SeqScan(t) */ select 1",
+            "/*!40101 SET x = 1 */",
+            "-- only a comment",
+            "",
+        ] {
+            assert_eq!(split(sql), is("", sql));
+        }
+        assert_eq!(
+            split("-- note\n/*+ SeqScan(t) */ select 1"),
+            is("note", "/*+ SeqScan(t) */ select 1")
+        );
+        // `#` only where the database has such comments.
+        let mysql = Lexing {
+            hash_comments: true,
+            ..Lexing::default()
+        };
+        assert_eq!(
+            split_description("# note\nselect 1", mysql),
+            ("note".to_string(), "select 1")
+        );
+        assert_eq!(split("# note\nselect 1"), is("", "# note\nselect 1"));
+    }
+
+    #[test]
+    fn summaries_are_one_line() {
+        let mut s = snippet("-- note\nselect 1");
+        assert_eq!(summary(&s), "select 1");
+        s.description = "Biggest tables\n\nby size".into();
+        assert_eq!(summary(&s), "Biggest tables by size");
     }
 
     #[test]

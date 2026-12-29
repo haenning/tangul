@@ -2,6 +2,7 @@
 
 use super::*;
 use gpui_kit::base::InteractiveElementExt as _;
+use tangul_core::snippet::Snippet;
 
 /// The tab strip's scrolling, and the tab it last scrolled into view.
 #[derive(Default)]
@@ -135,29 +136,35 @@ impl Workspace {
         let Some(tab) = self.tabs.get(ix).cloned() else {
             return;
         };
-        if let Some(file) = tab.file().filter(|_| tab.has_unsaved_changes(cx)) {
-            self.ask_to_save(file.clone(), window, cx);
+        if tab.has_unsaved_changes(cx) {
+            self.ask_to_save(tab, window, cx);
             return;
         }
         self.remove_tab(ix, window, cx);
     }
 
-    /// Closing a file tab with unsaved changes: save, discard or keep the tab.
+    /// Closing a tab with unsaved changes: save, discard or keep the tab.
     pub(super) fn ask_to_save(
         &mut self,
-        tab: Entity<FileTab>,
+        tab: TabItem,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let workspace = cx.entity().downgrade();
-        let name = tab.read(cx).title.clone();
-        let id = tab.read(cx).id;
+        let (name, id) = (tab.title(cx), tab.id(cx));
         // Closes the tab (if it is still there) once the dialog is answered.
         let close = move |save: bool| {
             let (workspace, tab) = (workspace.clone(), tab.clone());
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 window.close_dialog(cx);
-                if save && !tab.update(cx, |t, cx| t.save(window, cx)) {
+                if save && !tab.save(window, cx) {
+                    // The tab says why.
+                    let _ = workspace.update(cx, |ws, cx| {
+                        if let Some(ix) = ws.tab_index(id, cx) {
+                            ws.tabs.set_active(ix);
+                            cx.notify();
+                        }
+                    });
                     return;
                 }
                 let _ = workspace.update(cx, |ws, cx| {
@@ -258,6 +265,8 @@ impl Workspace {
             .is_some_and(|t| t.read(cx).board_tile.is_some());
         if let Some(ix) = self.tab_index(id, cx).filter(|_| !from_tile) {
             self.tabs.toggle_pin(ix);
+            // It may have moved the selected tab out of view.
+            self.tab_strip.revealed.set(None);
             self.save_pinned_tabs(cx);
             cx.notify();
         }
@@ -446,7 +455,15 @@ impl Workspace {
                 let existing = tab.read(cx).bookmark_id.clone();
                 self.open_bookmark_dialog(existing, sql.clone(), Some(tab.clone()), window, cx);
             }
-            TabEvent::SaveSnippet(sql) => self.open_snippet_dialog(None, sql.clone(), window, cx),
+            TabEvent::SaveSnippet { description, sql } => {
+                let draft = Snippet {
+                    description: description.clone(),
+                    sql: sql.clone(),
+                    database_id: self.active_db.clone(),
+                    ..Snippet::default()
+                };
+                self.open_snippet(draft, window, cx)
+            }
             TabEvent::Refine { sql, append } => self.execute_derived(tab, sql, *append, cx),
             TabEvent::OpenTable { schema, table } => {
                 // On the tab's connection, like related rows.
@@ -622,7 +639,7 @@ impl Workspace {
             theme.muted_foreground,
             theme.success,
         );
-        let group_colors = crate::theme::statement_colors(cx);
+        let group_colors = crate::theme::group_colors(cx);
         let group_color = |color: usize| group_colors[color % group_colors.len()];
         // The strip's children: tabs, and before a group's first tab its chip.
         let mut strip: Vec<AnyElement> = Vec::new();
@@ -674,12 +691,16 @@ impl Workspace {
                 icon.xsmall().text_color(color).into_any_element()
             });
             let dirty = tab.is_dirty(cx);
-            // Settings files carry an icon instead: muted while saved, in the
-            // text color with unsaved changes.
-            let settings = tab
-                .file()
-                .is_some_and(|f| f.read(cx).kind() != FileKind::Theme);
-            let label: SharedString = if dirty && !settings {
+            // Settings files and snippets carry an icon instead: muted while saved,
+            // in the text color with unsaved changes.
+            let own_icon = match tab {
+                TabItem::File(f) if f.read(cx).kind() != FileKind::Theme => {
+                    Some(Icon::new(IconName::Settings))
+                }
+                TabItem::Snippet(_) => Some(Icon::new(Lucide::SquareSlash)),
+                _ => None,
+            };
+            let label: SharedString = if dirty && own_icon.is_none() {
                 format!("{title} •").into()
             } else {
                 title
@@ -698,13 +719,10 @@ impl Workspace {
                 .min_w_0()
                 .children(status)
                 .when(pinned, |this| this.child(Icon::new(Lucide::Pin).xsmall()))
-                .when(settings, |this| {
-                    this.child(Icon::new(IconName::Settings).xsmall().text_color(if dirty {
-                        active_fg
-                    } else {
-                        muted
-                    }))
-                })
+                .children(own_icon.map(|icon| {
+                    icon.xsmall()
+                        .text_color(if dirty { active_fg } else { muted })
+                }))
                 // A board tile's own tab.
                 .when(from_tile, |this| {
                     this.child(Icon::new(Lucide::LayoutDashboard).xsmall())
@@ -768,18 +786,6 @@ impl Workspace {
                         Tooltip::new(hover_title.clone()).build(window, cx)
                     })
                 })
-                // The group's color under its tabs.
-                .when_some(group.as_ref(), |this, g| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .h(px(2.))
-                            .bg(group_color(g.color)),
-                    )
-                })
                 .text_sm()
                 .border_color(border)
                 // One line between two tabs, on the side away from the selected one;
@@ -793,7 +799,12 @@ impl Workspace {
                 })
                 .map(|this| {
                     if selected {
-                        this.bg(tab_active).text_color(active_fg)
+                        // In a group, tinted like the rest of it.
+                        match &group {
+                            Some(g) => this.bg(group_tint(group_color(g.color), tab_active.into())),
+                            None => this.bg(tab_active),
+                        }
+                        .text_color(active_fg)
                     } else {
                         this.text_color(fg).hover(|s| s.text_color(active_fg))
                     }
@@ -832,7 +843,13 @@ impl Workspace {
                         }
                     }),
                 );
-            strip.push(element.into_any_element());
+            strip.push(match &group {
+                Some(g) => group_part(group_color(g.color), cx)
+                    .child(element)
+                    .child(group_line(group_color(g.color)))
+                    .into_any_element(),
+                None => element.into_any_element(),
+            });
         }
         // The selected tab scrolls into view once each time another one is selected,
         // so the wheel can still move the strip.
@@ -890,7 +907,7 @@ impl Workspace {
             )
     }
 
-    /// A group's chip before its tabs: its name in its color, and what its tabs are
+    /// A group's name before its tabs, on the group's background, and what its tabs are
     /// doing (a spinner while one runs, a dot with a result not looked at yet).
     /// A click collapses or expands it; its menu ungroups or closes the tabs.
     fn render_group_chip(
@@ -908,36 +925,32 @@ impl Workspace {
             .collect();
         let running = queries.iter().any(|t| t.is_running(cx));
         let fresh = queries.iter().any(|t| t.has_unseen_result(cx));
-        let background = crate::theme::tint(color, cx.theme().tokens.tab_bar.into(), 0.15);
+        let theme = cx.theme();
+        let (fg, muted, success) = (theme.tab_foreground, theme.muted_foreground, theme.success);
         let weak = cx.entity().downgrade();
-        h_flex()
+        group_part(color, cx)
             .id(("tab-group", id as usize))
             .test_support()
-            .flex_shrink_0()
-            .h_full()
             .items_center()
-            .px_1()
+            .px_3()
             .child(
                 h_flex()
                     .gap_1()
                     .items_center()
-                    .px_2()
-                    .h(px(20.))
-                    .rounded_md()
-                    .bg(background)
-                    .text_xs()
-                    .text_color(color)
+                    .text_sm()
+                    .text_color(fg)
                     .child(group.name.clone())
                     .when(group.collapsed, |this| {
                         this.child(format!("· {}", tabs.len()))
                     })
                     .when(running, |this| {
-                        this.child(Spinner::new().xsmall().color(color))
+                        this.child(Spinner::new().xsmall().color(muted))
                     })
                     .when(!running && fresh, |this| {
-                        this.child(div().size(px(6.)).rounded_full().bg(cx.theme().success))
+                        this.child(div().size(px(6.)).rounded_full().bg(success))
                     }),
             )
+            .child(group_line(color))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.tabs.toggle_collapsed(id);
                 cx.notify();
@@ -973,7 +986,33 @@ impl Workspace {
     }
 }
 
-/// Right-click menu of a table or view in the sidebar.
+/// A piece of the strip that belongs to a group (its name, a tab), on the group's
+/// light background: side by side they make one area.
+fn group_part(color: Hsla, cx: &App) -> Div {
+    h_flex()
+        .relative()
+        .flex_shrink_0()
+        .h_full()
+        .bg(group_tint(color, cx.theme().tokens.tab_bar.into()))
+}
+
+/// `on` with a little of a group's color.
+fn group_tint(color: Hsla, on: Hsla) -> Hsla {
+    crate::theme::tint(color, on, 0.15)
+}
+
+/// The line in a group's color under its name and tabs.
+fn group_line(color: Hsla) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(2.))
+        .bg(color)
+}
+
+/// Right-click menu of a tab.
 pub(super) fn tab_menu(
     menu: PopupMenu,
     tab: TabId,

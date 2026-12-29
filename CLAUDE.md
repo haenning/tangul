@@ -77,9 +77,9 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
     viewer (below the tab bar, beside the tab), kept while the tab is open;
     `value_window.rs`: the viewer popped out into its own window (one at a time; it
     shows the active tab's viewer, Minify or closing it hands it back); `snippets.rs`:
-    snippets (`/name` in the editor; form in `snippet_form.rs`): saving, inserting,
+    snippets (`/name` in the editor; edited in a tab of their own, `snippet_tab.rs`): saving, inserting,
     the Snippets panel, the knowledge pool's copy; `tabs.rs`: the kinds of tab (`TabItem`: query,
-    file, AI settings, board) and the open ones; `database_tabs.rs`: tabs belong to
+    file, AI settings, board, snippet) and the open ones; `database_tabs.rs`: tabs belong to
     their database (switching shows its tabs, the others wait), pinned query and
     board tabs kept per database in `local.db` and restored when it is first shown; `remove_database.rs`: removing a
     database (asked first) with everything kept for it (`Data::remove_database`; the

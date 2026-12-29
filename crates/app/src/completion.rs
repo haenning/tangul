@@ -12,7 +12,7 @@ use lsp_types::{
 };
 use tangul_assist::complete::{SuggestionKind, complete, continuation};
 use tangul_assist::hints::ValueHints;
-use tangul_assist::snippets::{expand, matching, preview, slash_at};
+use tangul_assist::snippets::{expand, matching, slash_at, summary};
 use tangul_assist::usage::column_key;
 use tangul_core::snippet::{Snippet, is_name_char};
 use tangul_service::knowledge::Knowledge;
@@ -259,15 +259,15 @@ fn snippet_items(
             if cursor < insert.len() {
                 cursors.push((insert.clone(), cursor));
             }
-            let detail = if s.description.is_empty() {
-                preview(&s.sql).to_string()
-            } else {
-                s.description.clone()
-            };
             CompletionItem {
                 label: format!("/{}", s.name),
                 kind: Some(CompletionItemKind::SNIPPET),
-                detail: Some(detail),
+                detail: Some(summary(s)),
+                // All of a longer description, next to the menu.
+                documentation: s
+                    .description
+                    .contains('\n')
+                    .then(|| lsp_types::Documentation::String(s.description.clone())),
                 filter_text: Some(typed.clone()),
                 text_edit: Some(CompletionTextEdit::Edit(TextEdit {
                     range,

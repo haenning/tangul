@@ -17,7 +17,7 @@ mod query_router;
 mod query_tab;
 mod result_view;
 mod settings;
-mod snippet_form;
+mod snippet_tab;
 mod syntax;
 mod tabs;
 mod theme;

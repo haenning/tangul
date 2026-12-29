@@ -1,9 +1,9 @@
-//! Snippets: the dialog, saving, deleting, inserting, and the sidebar panel. What
+//! Snippets: their tabs, saving, deleting, inserting, and the sidebar panel. What
 //! `/name` offers in the editor comes from the knowledge pool, filled here.
 
 use super::*;
-use crate::snippet_form::SnippetForm;
-use crate::ui::{dialog_form, enter_saves, hover_actions};
+use crate::snippet_tab::{Saver, SnippetTab};
+use crate::ui::{hover_actions, wrapped_tooltip};
 use tangul_core::snippet::{Snippet, for_database};
 
 impl Workspace {
@@ -17,81 +17,49 @@ impl Workspace {
         for_database(&self.data.local.snippets(), self.active_db.as_deref())
     }
 
-    /// Asks for name, description and SQL and saves the snippet (updating
-    /// `existing` if set).
-    pub(super) fn open_snippet_dialog(
+    /// Opens `snippet` in its own tab (or shows the one it is open in); one without
+    /// an id is a new one, stored once it is saved there.
+    pub(super) fn open_snippet(
         &mut self,
-        existing: Option<String>,
-        sql: String,
+        snippet: Snippet,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let existing = existing.and_then(|id| self.data.local.snippet(&id));
-        let title = if existing.is_some() {
-            "Edit snippet"
-        } else {
-            "Save as snippet"
-        };
-        let db_id = self.active_db.clone();
-        let form = cx.new(|cx| SnippetForm::new(existing.as_ref(), sql, db_id, window, cx));
-        let workspace = cx.entity().downgrade();
-        window.open_dialog(cx, {
-            let form = form.clone();
-            move |dialog, _, _| {
-                let save = {
-                    let (form, workspace) = (form.clone(), workspace.clone());
-                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                        let Some(snippet) = form.update(cx, |f, cx| f.submit(cx)) else {
-                            return;
-                        };
-                        let saved = workspace
-                            .update(cx, |ws, cx| ws.save_snippet(snippet, window, cx))
-                            .unwrap_or(Ok(()));
-                        match saved {
-                            Ok(()) => window.close_dialog(cx),
-                            Err(e) => form.update(cx, |f, cx| f.set_error(e, cx)),
-                        }
-                    }
-                };
-                dialog
-                    .on_ok(enter_saves(save.clone()))
-                    .title(title)
-                    .w(px(520.))
-                    .child(dialog_form(form.clone()))
-                    .footer(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .justify_end()
-                            .child(
-                                Button::new("cancel")
-                                    .label("Cancel")
-                                    .ghost()
-                                    .on_click(|_, window, cx| window.close_dialog(cx)),
-                            )
-                            .child(
-                                Button::new("save-snippet")
-                                    .label("Save")
-                                    .primary()
-                                    .on_click(save),
-                            ),
-                    )
+        match self.snippet_tab(&snippet.id, cx) {
+            Some(ix) => self.tabs.set_active(ix),
+            None => {
+                let id = TabId(self.next_id());
+                let workspace = cx.entity().downgrade();
+                let saver: Saver = Rc::new(move |snippet, _, cx| {
+                    workspace
+                        .update(cx, |ws, cx| ws.save_snippet(snippet, cx))
+                        .unwrap_or_else(|e| Err(e.to_string()))
+                });
+                let tab = cx.new(|cx| SnippetTab::new(id, snippet, saver, window, cx));
+                self.tabs.push(TabItem::Snippet(tab), None);
             }
-        });
-        window.defer(cx, move |window, cx| {
-            let name = form.read(cx).name_field(cx);
-            window.focus(&name, cx);
-        });
+        }
+        if let Some(tab) = self.tabs.active().cloned() {
+            tab.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The tab the stored snippet `id` is open in.
+    fn snippet_tab(&self, id: &str, cx: &App) -> Option<usize> {
+        self.tabs.items().position(|t| {
+            t.snippet()
+                .is_some_and(|s| s.read(cx).snippet_id() == Some(id))
+        })
     }
 
     /// Saves `snippet`, unless another one has its name in the same place (then
-    /// why, for the form).
+    /// why, for its tab). What was stored comes back.
     pub(super) fn save_snippet(
         &mut self,
         mut snippet: Snippet,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<Snippet, String> {
         let local = &self.data.local;
         if local
             .snippet_named(&snippet.name, snippet.database_id.as_deref(), &snippet.id)
@@ -108,16 +76,15 @@ impl Workspace {
             ));
         }
         // Passwords (`CREATE ROLE … PASSWORD '…'`) are never kept.
-        snippet.sql = tangul_assist::redact::redact(&snippet.sql).into_owned();
-        if let Err(e) = local.upsert_snippet(&snippet) {
-            window.push_notification(
-                Notification::error(format!("Could not save snippet: {e:#}")),
-                cx,
-            );
+        for text in [&mut snippet.sql, &mut snippet.description] {
+            *text = tangul_assist::redact::redact(text).into_owned();
         }
+        local
+            .upsert_snippet(&snippet)
+            .map_err(|e| format!("Could not save snippet: {e:#}"))?;
         self.reload_snippets();
         cx.notify();
-        Ok(())
+        Ok(snippet)
     }
 
     pub(super) fn delete_snippet(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -126,21 +93,23 @@ impl Workspace {
                 Notification::error(format!("Could not delete snippet: {e:#}")),
                 cx,
             );
+        } else if let Some(ix) = self.snippet_tab(id, cx) {
+            self.remove_tab(ix, window, cx);
         }
         self.reload_snippets();
         cx.notify();
     }
 
-    /// Puts the snippet in at the cursor of the active query tab, or in a new tab.
+    /// Puts the snippet in at the cursor of the active query tab; opens it for
+    /// editing where there is none (a board, a settings tab, no tab).
     pub(super) fn insert_snippet(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(snippet) = self.data.local.snippet(id) else {
             return;
         };
-        let tab = match self.tabs.active_query().cloned() {
-            Some(tab) => tab,
-            None => self.add_tab("", window, cx),
-        };
-        tab.update(cx, |t, cx| t.insert_snippet(&snippet, window, cx));
+        match self.tabs.active_query().cloned() {
+            Some(tab) => tab.update(cx, |t, cx| t.insert_snippet(&snippet, window, cx)),
+            None => self.open_snippet(snippet, window, cx),
+        }
     }
 
     pub(super) fn render_snippets_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -189,7 +158,11 @@ impl Workspace {
                             .xsmall()
                             .tooltip("New snippet")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_snippet_dialog(None, String::new(), window, cx)
+                                let draft = Snippet {
+                                    database_id: this.active_db.clone(),
+                                    ..Snippet::default()
+                                };
+                                this.open_snippet(draft, window, cx)
                             })),
                     ),
             )
@@ -232,11 +205,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let detail = if snippet.description.is_empty() {
-            tangul_assist::snippets::preview(&snippet.sql).to_string()
-        } else {
-            snippet.description.clone()
-        };
+        let detail = tangul_assist::snippets::summary(snippet);
+        let description = snippet.description.clone();
         let global = snippet.database_id.is_none();
         let (insert_id, edit_id, delete_id) =
             (snippet.id.clone(), snippet.id.clone(), snippet.id.clone());
@@ -250,7 +220,9 @@ impl Workspace {
                     .tooltip("Edit")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.open_snippet_dialog(Some(edit_id.clone()), String::new(), window, cx)
+                        if let Some(snippet) = this.data.local.snippet(&edit_id) {
+                            this.open_snippet(snippet, window, cx)
+                        }
                     })),
             )
             .child(
@@ -314,6 +286,9 @@ impl Workspace {
                     ),
             )
             .child(actions)
+            .when(!description.is_empty(), |this| {
+                this.tooltip(wrapped_tooltip(description))
+            })
             .on_click(
                 cx.listener(move |this, _, window, cx| this.insert_snippet(&insert_id, window, cx)),
             )
