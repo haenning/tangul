@@ -13,6 +13,7 @@ pub mod digest;
 pub mod edit;
 pub mod export;
 pub mod format;
+pub mod gist;
 pub mod grammar;
 pub mod guard;
 pub mod hints;

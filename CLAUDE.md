@@ -17,7 +17,8 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
   editing content-blocking rules: `ai_rules`; the performance boards' templates:
   `perf`, their SQL per database in `dialect/<db>/perf.rs`, offered by what the server
   has; links in results, web addresses and column extensions: `links`; the `/name` of a
-  snippet being typed and what replaces it: `snippets`); put testable
+  snippet being typed and what replaces it: `snippets`; the tables of a query and what
+  it does with them, for lists: `gist`); put testable
   logic here
 - `crates/tunnel`: SSH tunnels
 - `crates/data`: everything stored on disk, no UI (profiles; their secrets in one
@@ -105,6 +106,9 @@ Scope, design and planned work: [CONTRIBUTING.md](CONTRIBUTING.md), [PLAN.md](PL
     `theme.appearance` ("auto" follows the system), `theme.dark` and `theme.light` in
     `settings.json` choose. **No color literal anywhere else** (a test checks it):
     views use `cx.theme()` or `crate::theme`
+  - `picture.rs`: the small pictures in the Bookmarks and Boards panels (kind of result,
+    board layout). Lists: a semibold title, at most a few muted words, everything else
+    on hover; a picture only where it tells rows apart, else one line per row
   - `ui.rs`: small pieces every view uses. Warnings and errors are always an
     `alert_card` (border and icon in the color, background a tenth of it, the reason
     below); an error message from a database is an `ErrorText` (select part of it,

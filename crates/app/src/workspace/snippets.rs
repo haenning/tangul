@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::snippet_tab::{Saver, SnippetTab};
-use crate::ui::{hover_actions, wrapped_tooltip};
+use crate::ui::{hover_actions, list_heading, panel_title, wrapped_tooltip};
 use tangul_core::snippet::{Snippet, for_database};
 
 impl Workspace {
@@ -123,7 +123,8 @@ impl Workspace {
             .to_lowercase();
         let all = self.active_snippets();
         let total = all.len();
-        let snippets: Vec<Snippet> = all
+        // The database's own first, each part under a heading (`Err`).
+        let (global, own): (Vec<Snippet>, Vec<Snippet>) = all
             .into_iter()
             .filter(|s| {
                 search.is_empty()
@@ -131,8 +132,18 @@ impl Workspace {
                     || s.description.to_lowercase().contains(&search)
                     || s.sql.to_lowercase().contains(&search)
             })
-            .collect();
-        let count = snippets.len();
+            .partition(|s| s.database_id.is_none());
+        let mut rows: Vec<Result<(usize, Snippet), &str>> = Vec::new();
+        let mut count = 0;
+        for (heading, part) in [("This database", own), ("Every database", global)] {
+            if !part.is_empty() {
+                rows.push(Err(heading));
+            }
+            for snippet in part {
+                rows.push(Ok((count, snippet)));
+                count += 1;
+            }
+        }
         let empty = match (total, count) {
             (0, _) => Some("No snippets yet. Select SQL, then Edit → Save as Snippet…"),
             (_, 0) => Some("No matching snippets."),
@@ -148,9 +159,7 @@ impl Workspace {
                     .pr_1()
                     .items_center()
                     .justify_between()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("SNIPPETS")
+                    .child(panel_title("Snippets", cx))
                     .child(
                         Button::new("new-snippet")
                             .icon(IconName::Plus)
@@ -186,10 +195,15 @@ impl Workspace {
             .child(
                 uniform_list(
                     "snippets",
-                    count,
+                    rows.len(),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         range
-                            .map(|ix| this.render_snippet_row(ix, &snippets[ix], cx))
+                            .map(|row| match &rows[row] {
+                                Ok((ix, snippet)) => this.render_snippet_row(*ix, snippet, cx),
+                                Err(heading) => {
+                                    list_heading(*heading, LINE_ROW_HEIGHT, cx).into_any_element()
+                                }
+                            })
                             .collect::<Vec<_>>()
                     }),
                 )
@@ -205,9 +219,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let detail = tangul_assist::snippets::summary(snippet);
-        let description = snippet.description.clone();
-        let global = snippet.database_id.is_none();
+        // Without a description the hover shows the SQL.
+        let description = one_line(&snippet.description, 200);
+        let tooltip = if description.is_empty() {
+            one_line(&snippet.sql, TOOLTIP_SQL)
+        } else {
+            snippet.description.clone()
+        };
         let (insert_id, edit_id, delete_id) =
             (snippet.id.clone(), snippet.id.clone(), snippet.id.clone());
         let group: SharedString = format!("snippet-{ix}").into();
@@ -242,7 +260,7 @@ impl Workspace {
             .group(group)
             .relative()
             .w_full()
-            .h(px(BOOKMARK_ROW_HEIGHT))
+            .h(px(LINE_ROW_HEIGHT))
             .px_2()
             .gap_1p5()
             .items_center()
@@ -250,45 +268,31 @@ impl Workspace {
             .hover(|s| s.bg(theme.sidebar_accent))
             .cursor_pointer()
             .child(
-                Icon::new(Lucide::SquareSlash)
-                    .xsmall()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .text_sm()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_family(theme.mono_font_family.clone())
-                                    .child(format!("/{}", snippet.name)),
-                            )
-                            .when(global, |this| {
-                                this.child(
-                                    Icon::new(IconName::Globe)
-                                        .xsmall()
-                                        .text_color(theme.muted_foreground),
-                                )
-                            }),
-                    )
+                h_flex()
+                    .flex_none()
+                    .max_w_full()
+                    .text_sm()
+                    .font_family(theme.mono_font_family.clone())
+                    .child(div().text_color(theme.muted_foreground).child("/"))
                     .child(
                         div()
+                            .min_w_0()
                             .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(detail),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(snippet.name.clone()),
                     ),
             )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(description),
+            )
             .child(actions)
-            .when(!description.is_empty(), |this| {
-                this.tooltip(wrapped_tooltip(description))
-            })
+            .tooltip(wrapped_tooltip(tooltip))
             .on_click(
                 cx.listener(move |this, _, window, cx| this.insert_snippet(&insert_id, window, cx)),
             )

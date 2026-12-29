@@ -13,6 +13,7 @@ mod monitor;
 mod notes;
 mod palette;
 mod perf;
+mod picture;
 mod query_router;
 mod query_tab;
 mod result_view;
