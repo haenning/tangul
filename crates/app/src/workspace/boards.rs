@@ -17,7 +17,7 @@ use crate::board::{
     TileOptions,
 };
 use crate::query_tab::BoardTile;
-use crate::ui::{dialog_form, enter_saves, hover_actions};
+use crate::ui::{dialog_form, enter_saves, hover_actions, panel_title};
 
 /// What "Add to board" adds: a tile, or the same as a link (chosen in the dialog).
 #[derive(Clone)]
@@ -937,9 +937,7 @@ impl Workspace {
                     .px_3()
                     .items_center()
                     .justify_between()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("BOARDS")
+                    .child(panel_title("Boards", cx))
                     .when(self.active_db.is_some(), |this| {
                         this.child(
                             Button::new("new-board")
@@ -1002,7 +1000,8 @@ impl Workspace {
         let (open_id, archive_id, delete_id) =
             (board.id.clone(), board.id.clone(), board.id.clone());
         let archived = board.archived;
-        let tiles = match board.tiles.len() {
+        let tiles = board.tiles.len();
+        let tiles_tooltip = match tiles {
             1 => "1 tile".to_string(),
             n => format!("{n} tiles"),
         };
@@ -1035,37 +1034,34 @@ impl Workspace {
             .group(group)
             .relative()
             .w_full()
-            .h(px(BOOKMARK_ROW_HEIGHT))
+            .h(px(PICTURE_ROW_HEIGHT))
             .px_2()
-            .gap_1p5()
+            .gap_2p5()
             .items_center()
             .rounded(theme.radius)
             .hover(|s| s.bg(theme.sidebar_accent))
             .cursor_pointer()
+            .child(picture::board(&board.tiles, cx))
             .child(
-                Icon::new(Lucide::LayoutDashboard)
-                    .xsmall()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(
-                v_flex()
+                div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .id(("board-name", ix))
-                            .test_support()
-                            .text_sm()
-                            .truncate()
-                            .child(board.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .truncate()
-                            .text_color(theme.muted_foreground)
-                            .child(tiles),
-                    ),
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(board.name.clone()),
+            )
+            .child(
+                div()
+                    .id(("board-tiles", ix))
+                    .test_support()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(tiles.to_string())
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(tiles_tooltip.clone()).build(window, cx)
+                    }),
             )
             .child(actions)
             .on_click(cx.listener(move |this, _, window, cx| this.open_board(&open_id, window, cx)))

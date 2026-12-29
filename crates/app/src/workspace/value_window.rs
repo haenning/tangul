@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 
 use super::*;
+use crate::ui::panel_title;
 use value_panel::ValueState;
 
 /// The pop-out, as the workspace keeps it.
@@ -86,9 +87,7 @@ impl Render for ValueWindowView {
                     .pr_1()
                     .items_center()
                     .justify_between()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("VALUE")
+                    .child(panel_title("Value", cx))
                     .child(
                         Button::new("minify-value-window")
                             .icon(Icon::new(Lucide::Minimize2))

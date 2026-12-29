@@ -3,6 +3,7 @@
 //! as it is open; other tabs don't show it.
 
 use super::*;
+use crate::ui::panel_title;
 
 /// local.db setting the viewer's width is kept in.
 const VALUE_VIEWER_WIDTH_SETTING: &str = "value_viewer_width";
@@ -199,12 +200,10 @@ impl Workspace {
                     .pr_1()
                     .items_center()
                     .justify_between()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
                     .tooltip(|window, cx| {
                         Tooltip::new("Space opens and closes the viewer").build(window, cx)
                     })
-                    .child("VALUE")
+                    .child(panel_title("Value", cx))
                     .child(
                         h_flex()
                             .child(

@@ -1,7 +1,7 @@
 //! Bookmarks: the dialog, saving, deleting, opening, and the sidebar panel.
 
 use super::*;
-use crate::ui::{dialog_form, enter_saves, hover_actions};
+use crate::ui::{dialog_form, enter_saves, hover_actions, panel_title, wrapped_tooltip};
 
 impl Workspace {
     /// Asks for a name and saves `sql` as a bookmark (updating `existing` if set).
@@ -167,9 +167,7 @@ impl Workspace {
                     .h_9()
                     .px_3()
                     .items_center()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("BOOKMARKS"),
+                    .child(panel_title("Bookmarks", cx)),
             )
             .when(total > 0, |this| {
                 this.child(
@@ -210,11 +208,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let preview: String = bookmark
-            .sql
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        // Its tables, or, without any, its SQL.
+        let Gist { tables, rest } = gist(&bookmark.sql, self.active_lexing());
+        let about = if tables.is_empty() {
+            rest
+        } else {
+            tables.join(", ")
+        };
         let global = bookmark.database_id.is_none();
         let (open_id, run_id, edit_id, delete_id) = (
             bookmark.id.clone(),
@@ -299,60 +299,55 @@ impl Workspace {
             .group(group)
             .relative()
             .w_full()
-            .h(px(BOOKMARK_ROW_HEIGHT))
+            .h(px(PICTURE_ROW_HEIGHT))
             .px_2()
-            .gap_1p5()
+            .gap_2p5()
             .items_center()
             .rounded(theme.radius)
             .hover(|s| s.bg(theme.sidebar_accent))
             .cursor_pointer()
-            // How its result is shown: the grid or the chart type.
-            .child(
-                Icon::new(style_icon(bookmark.view.map(|v| v.style)))
-                    .xsmall()
-                    .text_color(theme.muted_foreground),
-            )
+            // How its result is shown: the table or the kind of chart.
+            .child(picture::result(bookmark.view.map(|v| v.style), cx))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .child(
-                        h_flex()
-                            .gap_1()
+                        div()
                             .text_sm()
-                            .child(div().min_w_0().truncate().child(bookmark.name.clone()))
-                            .when_some(scheduled, |this, tooltip| {
-                                this.child(
-                                    div()
-                                        .id(("bookmark-scheduled", ix))
-                                        .tooltip(move |window, cx| {
-                                            Tooltip::new(tooltip.clone()).build(window, cx)
-                                        })
-                                        .child(
-                                            Icon::new(Lucide::Clock)
-                                                .xsmall()
-                                                .text_color(theme.muted_foreground),
-                                        ),
-                                )
-                            })
-                            .when(global, |this| {
-                                this.child(
-                                    Icon::new(IconName::Globe)
-                                        .xsmall()
-                                        .text_color(theme.muted_foreground),
-                                )
-                            }),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(bookmark.name.clone()),
                     )
                     .child(
                         div()
                             .truncate()
                             .text_xs()
-                            .font_family(theme.mono_font_family.clone())
                             .text_color(theme.muted_foreground)
-                            .child(preview),
+                            .child(about),
                     ),
             )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .text_color(theme.muted_foreground)
+                    .when_some(scheduled, |this, tooltip| {
+                        this.child(
+                            div()
+                                .id(("bookmark-scheduled", ix))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(tooltip.clone()).build(window, cx)
+                                })
+                                .child(Icon::new(Lucide::Clock).xsmall()),
+                        )
+                    })
+                    .when(global, |this| {
+                        this.child(Icon::new(IconName::Globe).xsmall())
+                    }),
+            )
             .child(actions)
+            .tooltip(wrapped_tooltip(one_line(&bookmark.sql, TOOLTIP_SQL)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_bookmark(&open_id, false, window, cx)
             }))

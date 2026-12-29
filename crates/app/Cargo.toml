@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 async-channel.workspace = true
 gpui-kit = { version = "=0.9.1", features = ["tree-sitter-sql"] }
 lsp-types = { version = "0.97.0", features = ["proposed"] }

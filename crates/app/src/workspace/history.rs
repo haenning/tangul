@@ -1,7 +1,8 @@
 //! Query history: recording runs (and learning from them) and the sidebar panel.
 
 use super::*;
-use crate::ui::hover_actions;
+use crate::ui::{hover_actions, list_heading, panel_title, wrapped_tooltip};
+use chrono::{DateTime, Datelike as _, Local as LocalTime, NaiveDate, NaiveDateTime};
 
 impl Workspace {
     pub(super) fn refresh_history(&mut self, cx: &mut Context<Self>) {
@@ -201,6 +202,7 @@ impl Workspace {
         let theme = cx.theme();
         let entries = self.panels.history.entries.clone();
         let count = entries.len();
+        let rows = history_rows(&entries, local_time(now_ms()).date(), local_time);
         let empty: Option<&str> = if self.active_db.is_none() {
             Some("Select a database to see its history.")
         } else if count == 0
@@ -227,9 +229,7 @@ impl Workspace {
                     .h_9()
                     .px_3()
                     .items_center()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("HISTORY"),
+                    .child(panel_title("History", cx)),
             )
             .child(
                 div()
@@ -249,10 +249,18 @@ impl Workspace {
             .child(
                 uniform_list(
                     "history",
-                    count,
+                    rows.len(),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                         range
-                            .map(|ix| this.render_history_row(ix, &entries[ix], cx))
+                            .map(|row| match &rows[row] {
+                                HistoryRow::Day(day) => {
+                                    list_heading(day.clone(), LINE_ROW_HEIGHT, cx)
+                                        .into_any_element()
+                                }
+                                HistoryRow::Runs { entry, count } => {
+                                    this.render_history_row(*entry, &entries[*entry], *count, cx)
+                                }
+                            })
                             .collect::<Vec<_>>()
                     }),
                 )
@@ -293,6 +301,7 @@ impl Workspace {
         &self,
         ix: usize,
         entry: &HistoryEntry,
+        count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -301,62 +310,90 @@ impl Workspace {
         if let (Some(rows), None) = (entry.rows, &entry.error) {
             detail.push_str(&format!(" · {rows} rows"));
         }
+        if let Some(e) = &entry.error {
+            detail.push_str(&format!("\n{}", one_line(e, 200)));
+        }
+        let tooltip = format!("{}\n{detail}", one_line(&entry.sql, TOOLTIP_SQL));
+        // Its tables, then what it does with them; without tables, its SQL.
+        let Gist { tables, rest } = gist(&entry.sql, self.active_lexing());
+        let (title, rest) = if tables.is_empty() {
+            (rest, String::new())
+        } else {
+            (tables.join(", "), rest)
+        };
+        let failed = entry.error.is_some();
+        let who = match entry.source {
+            Source::App => None,
+            Source::Ai => Some("The assistant ran it"),
+            Source::Mcp => Some("An MCP client ran it"),
+        };
         let (open_sql, bookmark_sql) = (entry.sql.clone(), entry.sql.clone());
         h_flex()
             .id(("history-row", ix))
             .group(group.clone())
             .relative()
             .w_full()
-            .h(px(BOOKMARK_ROW_HEIGHT))
+            .h(px(LINE_ROW_HEIGHT))
             .px_2()
-            .gap_1p5()
+            .gap_2()
             .items_center()
             .rounded(theme.radius)
             .hover(|s| s.bg(theme.sidebar_accent))
             .cursor_pointer()
-            // Who ran it, whatever is filtered.
+            .text_xs()
+            .text_color(theme.muted_foreground)
             .child(
                 div()
-                    .id(("history-source-icon", ix))
-                    .test_support()
                     .flex_none()
-                    .text_color(theme.muted_foreground)
-                    .child(Icon::new(source_icon(entry.source)).xsmall())
-                    .tooltip({
-                        let who: SharedString = match entry.source {
-                            Source::App => "You ran it".into(),
-                            Source::Ai => "The assistant ran it".into(),
-                            Source::Mcp => "An MCP client ran it".into(),
-                        };
-                        move |window, cx| Tooltip::new(who.clone()).build(window, cx)
-                    }),
+                    .w(px(34.))
+                    .child(local_time(entry.started_at).format("%H:%M").to_string()),
             )
             .child(
-                v_flex()
+                h_flex()
                     .flex_1()
                     .min_w_0()
+                    .gap_1p5()
                     .child(
                         div()
+                            .when(!rest.is_empty(), |this| this.flex_none().max_w_full())
+                            .min_w_0()
                             .truncate()
-                            .text_xs()
-                            .font_family(theme.mono_font_family.clone())
-                            .child(one_line(&entry.sql, 200)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(if entry.error.is_some() {
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if failed {
                                 theme.danger
                             } else {
-                                theme.muted_foreground
+                                theme.foreground
                             })
-                            .child(match &entry.error {
-                                Some(e) => format!("{detail} · {}", one_line(e, 80)),
-                                None => detail,
-                            }),
-                    ),
+                            .child(one_line(&title, 200)),
+                    )
+                    .when(!rest.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(one_line(&rest, 200)),
+                        )
+                    }),
             )
+            // Who ran it, unless it was you.
+            .when_some(who, |this, who| {
+                this.child(
+                    div()
+                        .id(("history-source-icon", ix))
+                        .test_support()
+                        .flex_none()
+                        .child(Icon::new(source_icon(entry.source)).xsmall())
+                        .tooltip(move |window, cx| Tooltip::new(who).build(window, cx)),
+                )
+            })
+            .when(count > 1, |this| {
+                this.child(div().flex_none().child(format!("×{count}")))
+            })
+            .when(failed, |this| {
+                this.child(div().flex_none().text_color(theme.danger).child("failed"))
+            })
             .child(
                 hover_actions(group, theme.sidebar_accent).child(
                     Button::new(("history-bookmark", ix))
@@ -370,11 +407,73 @@ impl Workspace {
                         })),
                 ),
             )
+            .tooltip(wrapped_tooltip(tooltip))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_sql("History", &open_sql, window, cx)
             }))
             .into_any_element()
     }
+}
+
+/// A line of the history panel.
+#[derive(Debug, PartialEq, Eq)]
+enum HistoryRow {
+    /// The day the runs below are from.
+    Day(SharedString),
+    /// The run at `entry`, and how many times in a row it ran (it is the latest).
+    Runs { entry: usize, count: usize },
+}
+
+/// `entries` (latest first) under their days, the same SQL run again and again as
+/// one row: by the same caller, on the same day, and all failed or none.
+fn history_rows(
+    entries: &[HistoryEntry],
+    today: NaiveDate,
+    local: impl Fn(i64) -> NaiveDateTime,
+) -> Vec<HistoryRow> {
+    let mut rows = Vec::new();
+    let mut last_day = None;
+    for (ix, e) in entries.iter().enumerate() {
+        let day = local(e.started_at).date();
+        if last_day != Some(day) {
+            rows.push(HistoryRow::Day(day_label(day, today).into()));
+            last_day = Some(day);
+        }
+        if let Some(HistoryRow::Runs { entry, count }) = rows.last_mut() {
+            let latest = &entries[*entry];
+            if latest.sql == e.sql
+                && latest.source == e.source
+                && latest.error.is_some() == e.error.is_some()
+            {
+                *count += 1;
+                continue;
+            }
+        }
+        rows.push(HistoryRow::Runs {
+            entry: ix,
+            count: 1,
+        });
+    }
+    rows
+}
+
+/// "Today", "Yesterday", the weekday within the last week, then the date.
+fn day_label(day: NaiveDate, today: NaiveDate) -> String {
+    match (today - day).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        2..=6 => day.format("%A").to_string(),
+        _ if day.year() == today.year() => day.format("%-d %B").to_string(),
+        _ => day.format("%-d %B %Y").to_string(),
+    }
+}
+
+/// A unix-millisecond timestamp as the user's clock showed it.
+fn local_time(ms: i64) -> NaiveDateTime {
+    DateTime::from_timestamp_millis(ms)
+        .unwrap_or_default()
+        .with_timezone(&LocalTime)
+        .naive_local()
 }
 
 /// Who ran a query: a user (you), the robot (the assistant), the plug (MCP).
@@ -394,5 +493,70 @@ pub(super) fn ago(ms: i64) -> String {
         60..3_600 => format!("{} min ago", secs / 60),
         3_600..86_400 => format!("{} h ago", secs / 3_600),
         _ => format!("{} d ago", secs / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DateTime, HistoryEntry, HistoryRow, NaiveDate, NaiveDateTime, Source, day_label,
+        history_rows,
+    };
+
+    const HOUR: i64 = 3_600_000;
+
+    fn run(sql: &str, hours: i64, source: Source, failed: bool) -> HistoryEntry {
+        HistoryEntry {
+            sql: sql.into(),
+            source,
+            started_at: hours * HOUR,
+            duration_ms: 1,
+            rows: None,
+            error: failed.then(|| "no".into()),
+        }
+    }
+
+    fn utc(ms: i64) -> NaiveDateTime {
+        DateTime::from_timestamp_millis(ms).unwrap().naive_utc()
+    }
+
+    #[test]
+    fn repeated_runs_are_one_row_per_day() {
+        let entries = [
+            run("a", 30, Source::App, false),
+            run("a", 29, Source::App, false),
+            run("a", 28, Source::App, true),
+            run("a", 27, Source::Mcp, true),
+            run("b", 26, Source::Mcp, true),
+            run("b", 20, Source::Mcp, true),
+        ];
+        let runs = |entry, count| HistoryRow::Runs { entry, count };
+        assert_eq!(
+            history_rows(&entries, utc(30 * HOUR).date(), utc),
+            [
+                HistoryRow::Day("Today".into()),
+                runs(0, 2),
+                runs(2, 1),
+                runs(3, 1),
+                runs(4, 1),
+                HistoryRow::Day("Yesterday".into()),
+                runs(5, 1),
+            ]
+        );
+        assert_eq!(history_rows(&[], utc(0).date(), utc), []);
+    }
+
+    #[test]
+    fn days_are_named_by_their_distance() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let today = day(2026, 12, 29);
+        let label = |d| day_label(d, today);
+        assert_eq!(label(today), "Today");
+        assert_eq!(label(day(2026, 12, 28)), "Yesterday");
+        assert_eq!(label(day(2026, 12, 23)), "Wednesday");
+        assert_eq!(label(day(2026, 12, 22)), "22 December");
+        assert_eq!(label(day(2025, 12, 22)), "22 December 2025");
+        // The clock was set back: still a date.
+        assert_eq!(label(day(2026, 12, 30)), "30 December");
     }
 }

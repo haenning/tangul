@@ -1987,7 +1987,10 @@ fn history_shows_everyone_s_queries_with_who_ran_them(cx: &mut TestAppContext) {
     );
     step(handle, cx, |window, cx| {
         assert!(window.find(("history-source-icon", 0usize)).visible());
-        assert!(window.find(("history-source-icon", 1usize)).visible());
+        assert!(
+            window.try_find(("history-source-icon", 1usize)).is_none(),
+            "yours"
+        );
         window.click(("history-source", Source::Mcp as usize), cx);
     });
     assert_eq!(shown(cx), [(Source::Mcp, AI_QUERY.to_string())]);
@@ -2717,11 +2720,11 @@ fn a_row_uses_its_full_width_until_it_is_hovered(cx: &mut TestAppContext) {
     });
     step(handle, cx, |window, _| {
         let row = window.find(("board-row", 0usize)).bounds();
-        let name = window.find(("board-name", 0usize)).bounds();
+        let tiles = window.find(("board-tiles", 0usize)).bounds();
         // Only the row's padding is left over: the hover buttons reserve no room.
         assert!(
-            row.right() - name.right() <= px(12.),
-            "name {name:?} in row {row:?}"
+            row.right() - tiles.right() <= px(12.),
+            "tiles {tiles:?} in row {row:?}"
         );
     });
 }

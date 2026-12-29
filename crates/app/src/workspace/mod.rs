@@ -37,10 +37,9 @@ mod update;
 mod value_panel;
 mod value_window;
 
+use crate::assets::style_icon;
 use sidebar::{HistoryList, Panel, Panels, SchemaTree, Side, Sidebar, SidebarRow};
 use value_panel::{Picked, ValueEvent, ValuePanel};
-
-use crate::assets::style_icon;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -71,8 +70,9 @@ use tangul_assist::{
     columns::column_facts,
     dialect::{Namespace, dialect_for, quote_ident, select_rows},
     edit::row_edit,
+    gist::{Gist, gist},
     guard,
-    lexer::fingerprint,
+    lexer::{Lexing, fingerprint},
     links::result_extensions,
     related::{rank_links, related_links},
     schema::SchemaIndex,
@@ -105,6 +105,7 @@ use crate::{
     file_tab::{FileKind, FileTab},
     monitor::{self, Monitor},
     palette::{self, PaletteAction, PaletteKind},
+    picture,
     query_router::{QueryRouter, RunningQuery},
     query_tab::{QueryTab, TabEvent, TabOrigin},
     result_view::CellValue,
@@ -121,7 +122,12 @@ const ROW_HEIGHT: f32 = 26.;
 const TREE_PAD: f32 = 10.;
 const TREE_INDENT: f32 = 18.;
 const TREE_ICON: f32 = 14.;
-const BOOKMARK_ROW_HEIGHT: f32 = 40.;
+/// Rows of a list with a picture (bookmarks, boards).
+const PICTURE_ROW_HEIGHT: f32 = 46.;
+/// Rows and headings of a list with a line each (history, snippets).
+const LINE_ROW_HEIGHT: f32 = 28.;
+/// Characters of a query shown when hovering its row.
+const TOOLTIP_SQL: usize = 400;
 const HISTORY_LIMIT: usize = 300;
 /// Rows shown when a table is opened.
 const OPEN_ROWS: usize = 100;
@@ -405,6 +411,13 @@ impl Workspace {
     /// never collides with sessions or queries of a closed one.
     fn next_id(&mut self) -> u64 {
         crate::next_id()
+    }
+
+    /// How the active database reads SQL.
+    fn active_lexing(&self) -> Lexing {
+        self.active_database()
+            .map(|db| dialect_for(db.driver).lexing())
+            .unwrap_or_default()
     }
 
     fn active_database(&self) -> Option<&Database> {

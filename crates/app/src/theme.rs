@@ -11,6 +11,7 @@ use std::rc::Rc;
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
 use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Window, WindowAppearance, black, px, white};
 use serde_json::{Value, json};
+use tangul_core::chart::ChartStyle;
 use tangul_data::settings::{Appearance, Rgb};
 use tangul_data::themes::{self, Theme as ThemeFile, ThemeMode as FileMode};
 
@@ -189,6 +190,25 @@ pub fn chart_colors(n: usize, cx: &App) -> Vec<Hsla> {
             color(mix(background, base, amount))
         })
         .collect()
+}
+
+/// The color of a kind of result in small pictures: muted for the table (`None`),
+/// one of the theme's chart colors for each kind of chart, or, when it has one,
+/// shades of it.
+pub fn result_color(style: Option<ChartStyle>, cx: &App) -> Hsla {
+    let theme = current(cx);
+    // Orange, blue and green in the rainbow themes.
+    let (kind, in_rainbow) = match style {
+        None => return color(theme.colors.subtle),
+        Some(ChartStyle::Bars | ChartStyle::StackedBars) => (0, 1),
+        Some(ChartStyle::Line) => (1, 4),
+        Some(ChartStyle::Area | ChartStyle::StackedArea) => (2, 3),
+    };
+    if theme.charts.len() > 1 {
+        color(theme.charts[in_rainbow % theme.charts.len()])
+    } else {
+        chart_colors(4, cx)[kind]
+    }
 }
 
 /// Hue steps of a rainbow from red: orange, yellow, green, blue, indigo, violet.
