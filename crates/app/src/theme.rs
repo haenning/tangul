@@ -202,9 +202,21 @@ pub fn statement_colors(cx: &App) -> Vec<Hsla> {
 }
 
 /// Colors for tab groups, one each in turn: [`statement_colors`] in an order that
-/// keeps groups next to each other apart as light backgrounds.
+/// keeps groups next to each other apart as light backgrounds, and bright.
 pub fn group_colors(cx: &App) -> Vec<Hsla> {
     apart(&statement_colors(cx))
+        .into_iter()
+        .map(bright)
+        .collect()
+}
+
+/// `color` at least half light: light themes darken theirs to be read on white,
+/// which turns yellow into brown.
+fn bright(color: Hsla) -> Hsla {
+    Hsla {
+        l: color.l.max(0.5),
+        ..color
+    }
 }
 
 /// `colors` (neighbors look alike) in jumps, the first (red, in our themes) last.
@@ -559,6 +571,14 @@ pub fn config(theme: &ThemeFile) -> ThemeConfig {
 mod tests {
     use super::*;
     use gpui_kit::BorrowAppContext as _;
+
+    #[test]
+    fn group_colors_are_bright() {
+        let yellow = gpui_kit::hsla(0.11, 0.9, 0.33, 1.);
+        assert_eq!(bright(yellow), Hsla { l: 0.5, ..yellow });
+        let light = gpui_kit::hsla(0.11, 0.9, 0.7, 1.);
+        assert_eq!(bright(light), light);
+    }
 
     #[test]
     fn group_colors_jump_through_the_palette() {
