@@ -26,10 +26,10 @@ use super::*;
 pub(super) enum AiEvent {
     /// A call that ran a statement: into the database's history.
     Ran(ToolCall),
-    /// Statements to open in a tab (`propose_sql`).
-    Proposed(SqlProposal),
-    /// A read's result to open in a tab (`run_readonly` with `show`).
-    Shown(ShownResult),
+    /// Statements to open in a tab (`propose_sql`), and who proposed them.
+    Proposed(AiCaller, SqlProposal),
+    /// A read's result to open in a tab (`run_readonly` with `show`), and who ran it.
+    Shown(AiCaller, ShownResult),
     /// A board tool's call, answered by the window (`answer_board_call`).
     Board(AiCaller, BoardCall),
 }
@@ -334,22 +334,22 @@ impl Workspace {
         let (exposed, ceiling) = (self.ai.exposed.clone(), self.ai.ceiling.clone());
         let dir = self.data.profiles.dir().map(std::path::Path::to_path_buf);
         let sink = self.ai_audit(events.clone(), calls);
+        let by = match caller {
+            "mcp" => AiCaller::Mcp,
+            _ => AiCaller::Assistant,
+        };
         let proposals: ProposalSink = Arc::new({
             let events = events.clone();
             move |proposal| {
-                let _ = events.try_send(AiEvent::Proposed(proposal));
+                let _ = events.try_send(AiEvent::Proposed(by, proposal));
             }
         });
         let shows: ShowSink = Arc::new({
             let events = events.clone();
             move |shown| {
-                let _ = events.try_send(AiEvent::Shown(shown));
+                let _ = events.try_send(AiEvent::Shown(by, shown));
             }
         });
-        let by = match caller {
-            "mcp" => AiCaller::Mcp,
-            _ => AiCaller::Assistant,
-        };
         // Unanswered (the window is gone), the call fails.
         let boards: BoardSink = Arc::new(move |call| {
             let _ = events.try_send(AiEvent::Board(by, call));
@@ -392,8 +392,8 @@ impl Workspace {
                         .update(cx, |_, window, cx| {
                             this.update(cx, |ws, cx| match event {
                                 AiEvent::Ran(call) => ws.record_tool_call(call, cx),
-                                AiEvent::Proposed(p) => ws.open_proposal(p, window, cx),
-                                AiEvent::Shown(s) => ws.open_shown(s, window, cx),
+                                AiEvent::Proposed(by, p) => ws.open_proposal(by, p, window, cx),
+                                AiEvent::Shown(by, s) => ws.open_shown(by, s, window, cx),
                                 AiEvent::Board(by, call) => {
                                     ws.answer_board_call(by, call, window, cx)
                                 }
@@ -499,6 +499,7 @@ impl Workspace {
     /// chart it asks for is drawn once you run it.
     pub(super) fn open_proposal(
         &mut self,
+        by: AiCaller,
         proposal: SqlProposal,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -508,11 +509,15 @@ impl Workspace {
             .clone()
             .unwrap_or_else(|| format!("Proposed · {}", proposal.connection));
         self.open_sql(&title, &proposal.sql, window, cx);
+        if let Some(group) = &proposal.group {
+            self.tabs.join_group(self.tabs.active_index(), group);
+        }
         let Some(tab) = self.tabs.active_query().cloned() else {
             return;
         };
         let conn = self.tab_conn(&proposal.user);
         tab.update(cx, |t, cx| {
+            t.origin = tab_origin(by);
             if let Some(conn) = conn {
                 t.set_conn(conn, cx);
             }
@@ -527,6 +532,7 @@ impl Workspace {
     /// database, with its result (or chart) already there: it isn't run again.
     pub(super) fn open_shown(
         &mut self,
+        by: AiCaller,
         shown: ShownResult,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -546,6 +552,7 @@ impl Workspace {
         let conn = self.tab_conn(&shown.user);
         let query = QueryId(self.next_id());
         tab.update(cx, |t, cx| {
+            t.origin = tab_origin(by);
             if let Some(conn) = conn {
                 t.set_conn(conn, cx);
             }
@@ -592,7 +599,7 @@ impl Workspace {
     pub(super) fn ai_proposals(&mut self, cx: &mut Context<Self>) -> ProposalSink {
         let events = self.test_events(cx);
         Arc::new(move |proposal| {
-            let _ = events.try_send(AiEvent::Proposed(proposal));
+            let _ = events.try_send(AiEvent::Proposed(AiCaller::Assistant, proposal));
         })
     }
 
@@ -601,7 +608,15 @@ impl Workspace {
     pub(super) fn ai_shows(&mut self, cx: &mut Context<Self>) -> ShowSink {
         let events = self.test_events(cx);
         Arc::new(move |shown| {
-            let _ = events.try_send(AiEvent::Shown(shown));
+            let _ = events.try_send(AiEvent::Shown(AiCaller::Assistant, shown));
         })
+    }
+}
+
+/// The icon a tab opened by `by` carries.
+fn tab_origin(by: AiCaller) -> TabOrigin {
+    match by {
+        AiCaller::Mcp => TabOrigin::Mcp,
+        AiCaller::Assistant => TabOrigin::Assistant,
     }
 }

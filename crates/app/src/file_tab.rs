@@ -271,10 +271,14 @@ impl FileTab {
             _check: Task::ready(()),
             _cursor: cursor,
             id,
-            title: path
-                .file_name()
-                .map_or("settings.json".into(), |n| n.to_string_lossy().to_string())
-                .into(),
+            title: match kind {
+                FileKind::Settings => "Settings".into(),
+                FileKind::Database => "DB settings".into(),
+                FileKind::Theme => path
+                    .file_name()
+                    .map_or("theme".into(), |n| n.to_string_lossy().to_string())
+                    .into(),
+            },
             path,
             editor,
             saved: text,
@@ -359,6 +363,10 @@ impl FileTab {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn kind(&self) -> FileKind {
+        self.kind
     }
 
     #[cfg(test)]

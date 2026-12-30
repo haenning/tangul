@@ -13,10 +13,12 @@ mod monitor;
 mod notes;
 mod palette;
 mod perf;
+mod picture;
 mod query_router;
 mod query_tab;
 mod result_view;
 mod settings;
+mod snippet_tab;
 mod syntax;
 mod tabs;
 mod theme;
@@ -43,6 +45,7 @@ actions!(
         ClearMark,
         ToggleRightSidebar,
         BookmarkQuery,
+        SaveSnippet,
         SaveFile,
         NewTab,
         CloseTab,

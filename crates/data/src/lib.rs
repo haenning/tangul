@@ -137,6 +137,15 @@ mod tests {
     fn keep_all(data: &mut Data, db: &str, user: &str) {
         let local = &data.local;
         local
+            .upsert_snippet(&tangul_core::snippet::Snippet {
+                id: format!("s-{db}"),
+                name: "s".into(),
+                sql: "select 1".into(),
+                database_id: Some(db.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        local
             .add_history(&NewHistory {
                 database_id: db,
                 user_id: user,
@@ -230,6 +239,7 @@ mod tests {
         assert!(local.usage("a").is_empty());
         assert!(local.favorites("a").is_empty());
         assert!(local.bookmark("b-a").is_none());
+        assert!(local.snippet("s-a").is_none());
         assert_eq!(data.metrics.last_run("b-a"), None);
         assert!(
             local
@@ -251,6 +261,8 @@ mod tests {
         assert!(!local.favorites("b").is_empty());
         assert!(local.bookmark("b-b").is_some());
         assert!(local.bookmark("global").is_some());
+        assert!(local.snippet("s-b").is_some());
+        assert!(local.snippet("my-first-snippet").is_some());
         assert!(data.metrics.last_run("b-b").is_some());
         assert_eq!(local.chats(10).len(), 1);
         assert!(!local.pinned_tabs("b").is_empty());

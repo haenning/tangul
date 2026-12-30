@@ -545,6 +545,28 @@ pub fn hover_actions(group: SharedString, bg: Hsla) -> Div {
         .group_hover(group, |s| s.visible())
 }
 
+/// The name of a panel, at its top.
+pub fn panel_title(text: &'static str, cx: &App) -> Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().foreground)
+        .child(text)
+}
+
+/// The heading of a part of a panel's list, a row of the list itself.
+pub fn list_heading(text: impl Into<SharedString>, height: f32, cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .h(px(height))
+        .px_2()
+        .pb_1()
+        .items_end()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
 /// A form as a dialog's body. The dialog clips its body at its edges, right under
 /// the title and above the footer, which cut off the focus ring of a first or last
 /// text field; a little room keeps it whole.

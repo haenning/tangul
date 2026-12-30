@@ -151,6 +151,8 @@ pub struct ResultView {
     table: Entity<TableState<ResultsDelegate>>,
     status: Status,
     running: Option<QueryId>,
+    /// Runs over so far (not pages of one): a new one is a new result to look at.
+    runs_done: u64,
     /// The statement of the current run (charts read its ORDER BY).
     sql: String,
     has_result_set: bool,
@@ -247,6 +249,7 @@ impl ResultView {
             table,
             status: Status::Idle,
             running: None,
+            runs_done: 0,
             sql: String::new(),
             has_result_set: false,
             truncated: false,
@@ -485,6 +488,11 @@ impl ResultView {
         self.running
     }
 
+    /// How many runs are over (each with its result or error), not counting pages.
+    pub fn runs_done(&self) -> u64 {
+        self.runs_done
+    }
+
     /// Whether a run is over and its result (or why it has none) is shown: not
     /// before the first run, nor while one runs.
     pub fn finished(&self) -> bool {
@@ -679,6 +687,7 @@ impl ResultView {
                     error: error.map(Into::into),
                     cancelled,
                 };
+                self.runs_done += 1;
             }
         }
         cx.notify();

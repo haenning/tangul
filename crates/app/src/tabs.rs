@@ -11,6 +11,7 @@ use crate::ai_settings::AiSettingsTab;
 use crate::board::BoardTab;
 use crate::file_tab::FileTab;
 use crate::query_tab::QueryTab;
+use crate::snippet_tab::SnippetTab;
 
 /// What a tab shows.
 #[derive(Clone, PartialEq)]
@@ -21,6 +22,8 @@ pub enum TabItem {
     AiSettings(Entity<AiSettingsTab>),
     /// A board: its tiles' results, refreshed together; one tab per board.
     Board(Entity<BoardTab>),
+    /// A snippet being edited; one tab per snippet.
+    Snippet(Entity<SnippetTab>),
 }
 
 impl TabItem {
@@ -30,6 +33,7 @@ impl TabItem {
             TabItem::File(t) => t.read(cx).id,
             TabItem::AiSettings(t) => t.read(cx).id,
             TabItem::Board(t) => t.read(cx).id,
+            TabItem::Snippet(t) => t.read(cx).id,
         }
     }
 
@@ -39,6 +43,7 @@ impl TabItem {
             TabItem::File(t) => t.read(cx).title.clone(),
             TabItem::AiSettings(t) => t.read(cx).title.clone(),
             TabItem::Board(t) => t.read(cx).title.clone(),
+            TabItem::Snippet(t) => t.read(cx).title(),
         }
     }
 
@@ -70,6 +75,13 @@ impl TabItem {
         }
     }
 
+    pub fn snippet(&self) -> Option<&Entity<SnippetTab>> {
+        match self {
+            TabItem::Snippet(t) => Some(t),
+            _ => None,
+        }
+    }
+
     /// Belongs to a database (query and board tabs); the others go along when
     /// another database is shown, and are never kept between runs.
     pub fn of_database(&self) -> bool {
@@ -81,6 +93,17 @@ impl TabItem {
         match self {
             TabItem::Query(_) | TabItem::AiSettings(_) | TabItem::Board(_) => false,
             TabItem::File(t) => t.read(cx).has_unsaved_changes(cx),
+            TabItem::Snippet(t) => t.read(cx).has_unsaved_changes(cx),
+        }
+    }
+
+    /// Saves what [`Self::has_unsaved_changes`] is about; `false` if that failed
+    /// (the tab or a notification says why).
+    pub fn save(&self, window: &mut Window, cx: &mut App) -> bool {
+        match self {
+            TabItem::Query(_) | TabItem::AiSettings(_) | TabItem::Board(_) => true,
+            TabItem::File(t) => t.update(cx, |t, cx| t.save(window, cx)),
+            TabItem::Snippet(t) => t.update(cx, |t, cx| t.save(window, cx)),
         }
     }
 
@@ -93,6 +116,7 @@ impl TabItem {
                 t.in_transaction() || t.tile_changed(cx)
             }
             TabItem::File(t) => t.read(cx).has_unsaved_changes(cx),
+            TabItem::Snippet(t) => t.read(cx).has_unsaved_changes(cx),
             TabItem::AiSettings(_) | TabItem::Board(_) => false,
         }
     }
@@ -103,6 +127,7 @@ impl TabItem {
             TabItem::File(t) => FileTab::focus(t, window, cx),
             TabItem::AiSettings(t) => AiSettingsTab::focus(t, window, cx),
             TabItem::Board(t) => BoardTab::focus(t, window, cx),
+            TabItem::Snippet(t) => SnippetTab::focus(t, window, cx),
         }
     }
 
@@ -112,6 +137,7 @@ impl TabItem {
             TabItem::File(t) => t.clone().into(),
             TabItem::AiSettings(t) => t.clone().into(),
             TabItem::Board(t) => t.clone().into(),
+            TabItem::Snippet(t) => t.clone().into(),
         }
     }
 }
@@ -124,8 +150,21 @@ struct OpenTab {
     /// No close button, and middle-click doesn't close it; the menu and the shortcut
     /// still do.
     pinned: bool,
+    /// The group it is in ([`TabGroup::id`]); a group's tabs stand side by side.
+    group: Option<u64>,
     /// The workspace's subscription to the tab's events; dropped with the tab.
     _events: Option<Subscription>,
+}
+
+/// Tabs opened together (`propose_sql` with a `group`), under one name and color.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabGroup {
+    pub id: u64,
+    pub name: SharedString,
+    /// Which of the theme's group colors, in turn.
+    pub color: usize,
+    /// Only the selected tab of a collapsed group shows.
+    pub collapsed: bool,
 }
 
 /// The open tabs, left to right.
@@ -135,6 +174,10 @@ pub struct Tabs {
     active: usize,
     /// Tab a middle-button press started on; it closes if released on the same tab.
     middle_press: Option<TabId>,
+    /// The groups with tabs in them, in the order they were made.
+    groups: Vec<TabGroup>,
+    /// The next group's id and color.
+    groups_made: u64,
 }
 
 impl Tabs {
@@ -178,6 +221,7 @@ impl Tabs {
         self.open.push(OpenTab {
             item,
             pinned: false,
+            group: None,
             _events: events,
         });
         self.active = self.open.len() - 1;
@@ -192,7 +236,88 @@ impl Tabs {
         if ix < self.active || self.active >= self.open.len() {
             self.active = self.active.saturating_sub(1);
         }
+        self.drop_empty_groups();
         Some(tab.item)
+    }
+
+    /// Puts the tab at `ix` into the group `name`: after the open group of that name's
+    /// last tab, or a new group where the tab is. It stays the active tab if it was.
+    pub fn join_group(&mut self, ix: usize, name: &str) {
+        if ix >= self.open.len() {
+            return;
+        }
+        let was_active = self.active == ix;
+        let existing = self.groups.iter().find(|g| g.name == name).map(|g| g.id);
+        let (id, at) = match existing {
+            Some(id) => {
+                let last = self.open.iter().rposition(|t| t.group == Some(id));
+                // Removing the tab first moves the group left when it was before it.
+                let at = match last {
+                    Some(last) if last < ix => last + 1,
+                    Some(last) => last,
+                    None => ix,
+                };
+                (id, at)
+            }
+            None => {
+                let id = self.groups_made;
+                self.groups_made += 1;
+                self.groups.push(TabGroup {
+                    id,
+                    name: name.to_string().into(),
+                    color: id as usize,
+                    collapsed: false,
+                });
+                (id, ix)
+            }
+        };
+        let active_id = self.open.get(self.active).map(|t| t.item.clone());
+        let mut tab = self.open.remove(ix);
+        tab.group = Some(id);
+        self.open.insert(at, tab);
+        self.active = if was_active {
+            at
+        } else {
+            // Another tab stays active, wherever the move put it.
+            active_id
+                .and_then(|a| self.open.iter().position(|t| t.item == a))
+                .unwrap_or(0)
+        };
+    }
+
+    /// The group of the tab at `ix`.
+    pub fn group_of(&self, ix: usize) -> Option<&TabGroup> {
+        let id = self.open.get(ix)?.group?;
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    /// The indexes of group `id`'s tabs.
+    pub fn group_tabs(&self, id: u64) -> Vec<usize> {
+        (0..self.open.len())
+            .filter(|&ix| self.open[ix].group == Some(id))
+            .collect()
+    }
+
+    pub fn toggle_collapsed(&mut self, id: u64) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.collapsed = !g.collapsed;
+        }
+    }
+
+    /// Its tabs stay, outside any group.
+    pub fn ungroup(&mut self, id: u64) {
+        for t in &mut self.open {
+            if t.group == Some(id) {
+                t.group = None;
+            }
+        }
+        self.drop_empty_groups();
+    }
+
+    fn drop_empty_groups(&mut self) {
+        let open = &self.open;
+        self.groups
+            .retain(|g| open.iter().any(|t| t.group == Some(g.id)));
     }
 
     pub fn index_of(&self, id: TabId, cx: &App) -> Option<usize> {
@@ -203,15 +328,30 @@ impl Tabs {
         self.open.get(ix).is_some_and(|t| t.pinned)
     }
 
+    /// Pins or unpins the tab at `ix`. The pinned tabs stand left of the others: a
+    /// newly pinned one is the last of them, an unpinned one the first after them.
+    /// A pinned tab is in no group.
     pub fn toggle_pin(&mut self, ix: usize) {
-        if let Some(t) = self.open.get_mut(ix) {
-            t.pinned = !t.pinned;
+        if ix >= self.open.len() {
+            return;
         }
+        let mut tab = self.open.remove(ix);
+        tab.pinned = !tab.pinned;
+        tab.group = None;
+        let to = self.open.iter().filter(|t| t.pinned).count();
+        self.open.insert(to, tab);
+        self.active = if self.active == ix {
+            to
+        } else {
+            let without = self.active - usize::from(ix < self.active);
+            without + usize::from(to <= without)
+        };
+        self.drop_empty_groups();
     }
 
     pub fn pin(&mut self, ix: usize) {
-        if let Some(t) = self.open.get_mut(ix) {
-            t.pinned = true;
+        if !self.is_pinned(ix) {
+            self.toggle_pin(ix);
         }
     }
 
@@ -229,6 +369,7 @@ impl Tabs {
             .into_iter()
             .partition(|t| !t.item.of_database());
         self.open = bound;
+        self.drop_empty_groups();
         self.active = active_id
             .and_then(|id| self.open.iter().position(|t| t.item.id(cx) == id))
             .unwrap_or(0);
@@ -238,15 +379,26 @@ impl Tabs {
         )
     }
 
-    /// Adds `tabs` (taken from another database's tabs) at the end; with
+    /// Adds `tabs` (taken from another database's tabs) at the end (pinned ones after
+    /// the pinned tabs); with
     /// `activate`, the first of them becomes the active tab.
     pub fn adopt(&mut self, tabs: Vec<UnboundTab>, activate: bool) {
         let first = self.open.len();
         let any = !tabs.is_empty();
-        self.open.extend(tabs.into_iter().map(|t| t.0));
+        // Their groups stayed with the other database's tabs.
+        self.open.extend(tabs.into_iter().map(|mut t| {
+            t.0.group = None;
+            t.0
+        }));
         if activate && any {
             self.active = first;
         }
+        // Pinned ones among them go to the pinned tabs.
+        let active = self.active().cloned();
+        self.open.sort_by_key(|t| !t.pinned);
+        self.active = active
+            .and_then(|a| self.open.iter().position(|t| t.item == a))
+            .unwrap_or(0);
     }
 
     pub fn middle_pressed(&mut self, id: TabId) {

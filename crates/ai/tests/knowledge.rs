@@ -595,7 +595,7 @@ async fn every_call_is_recorded() {
         .call(
             &ctx,
             "propose_sql",
-            json!({"sql": "CREATE ROLE r LOGIN PASSWORD 'hunter2'"}),
+            json!({"queries": [{"sql": "CREATE ROLE r LOGIN PASSWORD 'hunter2'"}]}),
         )
         .await;
     let calls = calls.lock().unwrap();
@@ -622,7 +622,7 @@ async fn every_call_is_recorded() {
     // Passwords never reach the audit log.
     assert_eq!(
         calls[3].input,
-        r#"{"sql":"CREATE ROLE r LOGIN PASSWORD '***'"}"#
+        r#"{"queries":[{"sql":"CREATE ROLE r LOGIN PASSWORD '***'"}]}"#
     );
     assert_eq!(calls[0].input, r#"{"table":"orders"}"#);
     assert!(

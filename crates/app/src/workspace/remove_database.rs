@@ -137,11 +137,15 @@ impl Workspace {
                 }
             }
         }
-        let settings_tab = self.tabs.items().position(|t| {
-            t.file()
-                .is_some_and(|f| f.read(cx).database_id() == Some(id))
-        });
-        if let Some(ix) = settings_tab {
+        // Its settings and its snippets.
+        loop {
+            let of_it = self.tabs.items().position(|t| {
+                t.file()
+                    .is_some_and(|f| f.read(cx).database_id() == Some(id))
+                    || t.snippet()
+                        .is_some_and(|s| s.read(cx).database_id() == Some(id))
+            });
+            let Some(ix) = of_it else { break };
             self.remove_tab(ix, window, cx);
         }
         if let Err(e) = self.data.remove_database(id) {
@@ -151,6 +155,7 @@ impl Workspace {
             );
         }
         self.knowledge.forget_database(id);
+        self.reload_snippets();
         self.ai_problems.remove(id);
         if self
             .board_asked

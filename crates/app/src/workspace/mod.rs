@@ -28,6 +28,7 @@ mod safety;
 mod scheduled;
 mod schema;
 mod sidebar;
+mod snippets;
 mod tab_values;
 mod tabs;
 #[cfg(test)]
@@ -36,10 +37,9 @@ mod update;
 mod value_panel;
 mod value_window;
 
+use crate::assets::style_icon;
 use sidebar::{HistoryList, Panel, Panels, SchemaTree, Side, Sidebar, SidebarRow};
 use value_panel::{Picked, ValueEvent, ValuePanel};
-
-use crate::assets::style_icon;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -60,7 +60,6 @@ use gpui_kit::component::{
     notification::Notification,
     resizable::{ResizableState, h_resizable, resizable_panel},
     spinner::Spinner,
-    tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
 };
@@ -71,8 +70,9 @@ use tangul_assist::{
     columns::column_facts,
     dialect::{Namespace, dialect_for, quote_ident, select_rows},
     edit::row_edit,
+    gist::{Gist, gist},
     guard,
-    lexer::fingerprint,
+    lexer::{Lexing, fingerprint},
     links::result_extensions,
     related::{rank_links, related_links},
     schema::SchemaIndex,
@@ -99,17 +99,18 @@ use crate::{
     OpenSettings, OpenSqliteFile, PrevSidebarPanel, RunAll, ToggleRightSidebar, ToggleSidebar,
     assets::Lucide,
     bookmark_form::BookmarkForm,
-    completion::{Snippets, SqlCompletion},
+    completion::{MenuState, SqlCompletion},
     connection::{ConnStatus, Connection},
     connection_form::{ConnectionForm, FormMode, FormOutput, file_database},
     file_tab::{FileKind, FileTab},
     monitor::{self, Monitor},
     palette::{self, PaletteAction, PaletteKind},
+    picture,
     query_router::{QueryRouter, RunningQuery},
-    query_tab::{QueryTab, TabEvent},
+    query_tab::{QueryTab, TabEvent, TabOrigin},
     result_view::CellValue,
     settings,
-    tabs::{TabItem, Tabs},
+    tabs::{TabGroup, TabItem, Tabs},
     ui::{TEXT_WIDTH, TextCard},
 };
 
@@ -121,7 +122,12 @@ const ROW_HEIGHT: f32 = 26.;
 const TREE_PAD: f32 = 10.;
 const TREE_INDENT: f32 = 18.;
 const TREE_ICON: f32 = 14.;
-const BOOKMARK_ROW_HEIGHT: f32 = 40.;
+/// Rows of a list with a picture (bookmarks, boards).
+const PICTURE_ROW_HEIGHT: f32 = 46.;
+/// Rows and headings of a list with a line each (history, snippets).
+const LINE_ROW_HEIGHT: f32 = 28.;
+/// Characters of a query shown when hovering its row.
+const TOOLTIP_SQL: usize = 400;
 const HISTORY_LIMIT: usize = 300;
 /// Rows shown when a table is opened.
 const OPEN_ROWS: usize = 100;
@@ -204,6 +210,7 @@ pub struct Workspace {
     db_tabs: database_tabs::DatabaseTabs,
     /// A tab's title being edited in the tab bar.
     renaming: Option<tabs::Renaming>,
+    tab_strip: tabs::TabStrip,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _pump: Task<()>,
@@ -267,7 +274,10 @@ impl Workspace {
                 cx.notify();
             }
         };
+        let snippet_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search snippets"));
         let bookmark_sub = cx.subscribe(&bookmark_search, redraw);
+        let snippet_sub = cx.subscribe(&snippet_search, redraw);
         let schema_sub = cx.subscribe(&schema_search, redraw);
         let left = Sidebar::new(Panel::LEFT, true, SIDEBAR_WIDTH_SETTING, &data.local);
         let right = Sidebar::new(
@@ -310,6 +320,7 @@ impl Workspace {
                 assistant,
                 schema: SchemaTree::new(schema_search),
                 bookmark_search,
+                snippet_search,
                 history: HistoryList {
                     search: history_search,
                     sources: Vec::new(),
@@ -344,10 +355,12 @@ impl Workspace {
             perf_checks: perf_boards::PerfChecks::default(),
             db_tabs: database_tabs::DatabaseTabs::default(),
             renaming: None,
+            tab_strip: tabs::TabStrip::default(),
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![
                 search_sub,
                 bookmark_sub,
+                snippet_sub,
                 schema_sub,
                 settings_sub,
                 appearance_sub,
@@ -357,6 +370,7 @@ impl Workspace {
             ],
             _pump: pump,
         };
+        this.reload_snippets();
         // Reopen the connection used last (else the first one) right away.
         let last = this.data.local.setting(tangul_data::local::LAST_USER);
         let start = last
@@ -397,6 +411,13 @@ impl Workspace {
     /// never collides with sessions or queries of a closed one.
     fn next_id(&mut self) -> u64 {
         crate::next_id()
+    }
+
+    /// How the active database reads SQL.
+    fn active_lexing(&self) -> Lexing {
+        self.active_database()
+            .map(|db| dialect_for(db.driver).lexing())
+            .unwrap_or_default()
     }
 
     fn active_database(&self) -> Option<&Database> {
@@ -551,7 +572,7 @@ impl Render for Workspace {
                     .min_w_0()
                     // No tab bar without tabs: the empty state fills the area.
                     .when(!self.tabs.is_empty(), |this| {
-                        this.child(self.render_tabs(cx))
+                        this.child(self.render_tabs(window, cx))
                     })
                     .child(match active {
                         Some(tab) => {

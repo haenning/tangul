@@ -1596,6 +1596,7 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
         sql: sql.into(),
         title: None,
         chart: None,
+        group: None,
     });
     cx.run_until_parked();
     step(handle, cx, |_, cx| {
@@ -1619,6 +1620,7 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
         chart: Some(tangul_ai::ChartRequest {
             style: tangul_core::chart::ChartStyle::Bars,
         }),
+        group: None,
     });
     cx.run_until_parked();
     step(handle, cx, |_, cx| {
@@ -1631,6 +1633,75 @@ fn a_proposal_opens_unrun_on_your_connection(cx: &mut TestAppContext) {
             Some(tangul_core::chart::ChartStyle::Bars)
         );
     });
+}
+
+#[gpui_kit::test]
+fn proposals_of_one_group_stand_together_and_collapse(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let sink = step(handle, cx, |_, cx| {
+        workspace.update(cx, |ws, cx| {
+            shop_for_the_assistant(ws, cx);
+            ws.ai_proposals(cx)
+        })
+    });
+    let proposal = |title: &str, group: Option<&str>| tangul_ai::SqlProposal {
+        connection: "shop".into(),
+        user: "app".into(),
+        sql: "SELECT 1".into(),
+        title: Some(title.into()),
+        chart: None,
+        group: group.map(Into::into),
+    };
+    // A later batch of the same name joins the open group, after its tabs.
+    sink(proposal("A", Some("Clean up")));
+    sink(proposal("B", Some("Clean up")));
+    sink(proposal("C", None));
+    sink(proposal("D", Some("Clean up")));
+    cx.run_until_parked();
+    let layout = |cx: &mut TestAppContext| {
+        workspace.read_with(cx, |ws, cx| {
+            ws.tabs
+                .items()
+                .enumerate()
+                .map(|(ix, t)| {
+                    let group = ws.tabs.group_of(ix).map(|g| g.name.to_string());
+                    (t.title(cx).to_string(), group)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let group = || Some("Clean up".to_string());
+    assert_eq!(
+        layout(cx),
+        [
+            ("A".into(), group()),
+            ("B".into(), group()),
+            ("D".into(), group()),
+            ("C".into(), None)
+        ]
+    );
+    // The last one opened is selected, where it went.
+    workspace.read_with(cx, |ws, _| assert_eq!(ws.tabs.active_index(), 2));
+
+    // A click on the group's name collapses it, another expands it.
+    step(handle, cx, |window, cx| {
+        window.click(("tab-group", 0usize), cx)
+    });
+    workspace.read_with(cx, |ws, _| assert!(ws.tabs.group_of(0).unwrap().collapsed));
+    step(handle, cx, |window, cx| {
+        window.click(("tab-group", 0usize), cx)
+    });
+    workspace.read_with(cx, |ws, _| assert!(!ws.tabs.group_of(0).unwrap().collapsed));
+
+    // Closing the group closes its tabs only.
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| ws.close_group(0, window, cx))
+    });
+    assert_eq!(layout(cx), [("C".into(), None)]);
+    // A new batch of that name makes a new group.
+    sink(proposal("E", Some("Clean up")));
+    cx.run_until_parked();
+    assert_eq!(layout(cx), [("C".into(), None), ("E".into(), group())]);
 }
 
 #[gpui_kit::test]
@@ -1760,6 +1831,9 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
         assert_eq!(tab.sql(cx), "-- Shown by the assistant\nSELECT 1 AS n");
         assert_eq!(tab.chart_view(cx), None);
         assert_eq!(tab.row_count(cx), Some(0));
+        assert_eq!(tab.origin, crate::query_tab::TabOrigin::Assistant);
+        // Seen once drawn as the selected tab.
+        assert!(!tab.has_unseen_result(cx));
     });
     step(handle, cx, |_, cx| {
         workspace.update(cx, |ws, _| {
@@ -1770,6 +1844,7 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
     step(handle, cx, |_, cx| {
         let ws = workspace.read(cx);
         let tab = ws.tabs.active_query().expect("opened").read(cx);
+        assert!(!tab.has_unseen_result(cx));
         assert_eq!(tab.title.as_ref(), "Revenue per day");
         assert_eq!(
             tab.sql(cx),
@@ -1787,6 +1862,35 @@ fn a_shown_result_opens_with_its_chart_and_isnt_run_again(cx: &mut TestAppContex
         );
         let conn = tab.conn.as_ref().expect("on a connection");
         assert_eq!(conn.entity_id(), ws.tab_conn("app").unwrap().entity_id());
+    });
+    // A result that comes in behind another tab is new until that tab is selected.
+    let other = workspace.read_with(cx, |ws, _| {
+        ws.tabs
+            .get(ws.tabs.active_index() + 1)
+            .unwrap()
+            .query()
+            .cloned()
+            .unwrap()
+    });
+    step(handle, cx, |_, cx| {
+        other.update(cx, |t, cx| {
+            let result = tangul_core::ResultSet::new(vec![col("n")]);
+            t.show_result(
+                QueryId(999),
+                "SELECT 1 AS n",
+                result,
+                false,
+                Duration::ZERO,
+                cx,
+            )
+        })
+    });
+    step(handle, cx, |_, cx| {
+        assert!(other.read(cx).has_unseen_result(cx));
+        workspace.update(cx, |ws, _| ws.tabs.set_active(ws.tabs.active_index() + 1));
+    });
+    step(handle, cx, |_, cx| {
+        assert!(!other.read(cx).has_unseen_result(cx))
     });
 }
 
@@ -1883,7 +1987,10 @@ fn history_shows_everyone_s_queries_with_who_ran_them(cx: &mut TestAppContext) {
     );
     step(handle, cx, |window, cx| {
         assert!(window.find(("history-source-icon", 0usize)).visible());
-        assert!(window.find(("history-source-icon", 1usize)).visible());
+        assert!(
+            window.try_find(("history-source-icon", 1usize)).is_none(),
+            "yours"
+        );
         window.click(("history-source", Source::Mcp as usize), cx);
     });
     assert_eq!(shown(cx), [(Source::Mcp, AI_QUERY.to_string())]);
@@ -2613,11 +2720,11 @@ fn a_row_uses_its_full_width_until_it_is_hovered(cx: &mut TestAppContext) {
     });
     step(handle, cx, |window, _| {
         let row = window.find(("board-row", 0usize)).bounds();
-        let name = window.find(("board-name", 0usize)).bounds();
+        let tiles = window.find(("board-tiles", 0usize)).bounds();
         // Only the row's padding is left over: the hover buttons reserve no room.
         assert!(
-            row.right() - name.right() <= px(12.),
-            "name {name:?} in row {row:?}"
+            row.right() - tiles.right() <= px(12.),
+            "tiles {tiles:?} in row {row:?}"
         );
     });
 }
@@ -3622,11 +3729,11 @@ fn pinned_tabs_are_kept_per_database(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert_eq!(
             tab_titles(&workspace, cx),
-            ["*Signups", "scratch", "*Growth", "*AI settings"]
+            ["*Signups", "*Growth", "*AI settings", "scratch"]
         )
     });
     step(handle, cx, |window, cx| show_db(&workspace, 2, window, cx));
-    cx.update(|cx| assert_eq!(tab_titles(&workspace, cx), ["Orders", "*AI settings"]));
+    cx.update(|cx| assert_eq!(tab_titles(&workspace, cx), ["*AI settings", "Orders"]));
 }
 
 #[gpui_kit::test]
@@ -3669,6 +3776,8 @@ fn a_settings_file_is_upgraded_or_reverted_in_the_editor_unsaved(cx: &mut TestAp
     let tab = workspace.read_with(cx, |ws, _| {
         ws.tabs.active().and_then(|t| t.file()).cloned().unwrap()
     });
+    // Named for what it is, not by its file name.
+    assert_eq!(tab.read_with(cx, |t, _| t.title.clone()), "DB settings");
     let parsed = |cx: &mut TestAppContext| -> tangul_core::ai_view::DatabaseSettings {
         let text = tab.read_with(cx, |t, cx| t.text(cx));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
@@ -5635,5 +5744,304 @@ fn cells_with_links_open_them_from_their_button(cx: &mut TestAppContext) {
     step(handle, cx, |window, _| {
         assert!(window.try_find(("open-link", 0usize)).is_none());
         assert!(window.try_find(("open-link", 1usize)).is_some());
+    });
+}
+
+/// A query tab on a database whose schema is known, focused: its editor offers
+/// snippets for `/name`.
+fn tab_offering_snippets(
+    handle: WindowHandle<Root>,
+    workspace: &Entity<Workspace>,
+    cx: &mut TestAppContext,
+) -> Entity<QueryTab> {
+    let tab = step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            shop_for_the_assistant(ws, cx);
+            ws.active_db = Some("db".into());
+            ws.active_user = Some("app".into());
+            let tab = ws.add_tab("", window, cx);
+            let conn = tab.read(cx).conn_id(cx).expect("on a connection");
+            ws.set_schema("app", conn, tangul_core::SchemaInfo::default());
+            tab
+        })
+    });
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    tab
+}
+
+/// Its SQL alone: the description isn't inserted.
+const FIRST_SNIPPET: &str = "SELECT ";
+
+#[gpui_kit::test]
+fn a_typed_slash_and_name_inserts_the_snippet(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| type_keys(window, "/my-f", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        let t = tab.read(cx);
+        assert_eq!(t.sql(cx), FIRST_SNIPPET);
+        // Where its `$0` was.
+        assert_eq!(t.cursor(cx), FIRST_SNIPPET.len());
+    });
+}
+
+#[gpui_kit::test]
+fn a_space_or_esc_drops_the_slash_for_good(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    // A space closes it; going back and typing on doesn't bring it back.
+    step(handle, cx, |window, cx| type_keys(window, "/my ", cx));
+    step(handle, cx, |window, cx| window.press("backspace", cx));
+    step(handle, cx, |window, cx| type_keys(window, "-f", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(!tab.read(cx).sql(cx).contains("SELECT"), "not inserted")
+    });
+    // Esc too.
+    step(handle, cx, |window, cx| type_keys(window, " /my", cx));
+    step(handle, cx, |window, cx| window.press("escape", cx));
+    step(handle, cx, |window, cx| type_keys(window, "-f", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(!tab.read(cx).sql(cx).contains("SELECT"), "not inserted")
+    });
+    // A new `/` is offered again.
+    step(handle, cx, |window, cx| type_keys(window, "/my", cx));
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(tab.read(cx).sql(cx).ends_with("SELECT "), "inserted")
+    });
+}
+
+#[gpui_kit::test]
+fn division_gets_no_snippets(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| {
+        type_keys(window, "select a/my", cx)
+    });
+    step(handle, cx, |window, cx| window.press("enter", cx));
+    step(handle, cx, |_, cx| {
+        assert!(!tab.read(cx).sql(cx).contains("SELECT"), "not inserted")
+    });
+}
+
+#[gpui_kit::test]
+fn the_statement_is_saved_as_a_snippet_and_offered(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| {
+        QueryTab::insert_item(&tab, "select 1;\nselect 42", Vec::new(), window, cx)
+    });
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    step(handle, cx, |window, cx| {
+        window.dispatch_action(Box::new(crate::SaveSnippet), cx)
+    });
+    // The name field has focus.
+    step(handle, cx, |window, cx| type_keys(window, "answer", cx));
+    step(handle, cx, |window, cx| window.click("save-snippet", cx));
+    step(handle, cx, |_, cx| {
+        let ws = workspace.read(cx);
+        let saved: Vec<_> = ws
+            .data
+            .local
+            .snippets()
+            .into_iter()
+            .filter(|s| s.name == "answer")
+            .collect();
+        assert_eq!(saved.len(), 1);
+        // The statement under the cursor, for this database.
+        assert_eq!(saved[0].sql, "select 42");
+        assert_eq!(saved[0].database_id.as_deref(), Some("db"));
+        let conn = tab.read(cx).conn_id(cx).unwrap();
+        assert!(
+            ws.knowledge
+                .snippets_for_conn(conn)
+                .iter()
+                .any(|s| s.name == "answer")
+        );
+    });
+    // Saved: its tab carries the name and closes without asking.
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            let ix = ws.tabs.active_index();
+            let snippet = ws.tabs.active().unwrap().clone();
+            assert_eq!(snippet.title(cx), "/answer");
+            assert!(!snippet.has_unsaved_changes(cx));
+            ws.close_tab(ix, window, cx);
+            assert!(ws.tabs.active_query().is_some());
+        })
+    });
+    // The same name again for this database: refused, the tab stays unsaved.
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    step(handle, cx, |window, cx| {
+        window.dispatch_action(Box::new(crate::SaveSnippet), cx)
+    });
+    step(handle, cx, |window, cx| type_keys(window, "answer", cx));
+    step(handle, cx, |window, cx| window.click("save-snippet", cx));
+    step(handle, cx, |_, cx| {
+        let ws = workspace.read(cx);
+        let snippet = ws.tabs.active().unwrap();
+        assert!(snippet.snippet().is_some() && snippet.has_unsaved_changes(cx));
+        let named = ws
+            .data
+            .local
+            .snippets()
+            .iter()
+            .filter(|s| s.name == "answer")
+            .count();
+        assert_eq!(named, 1);
+    });
+}
+
+#[gpui_kit::test]
+fn comments_above_the_sql_become_the_snippets_description(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| {
+        QueryTab::insert_item(
+            &tab,
+            "-- The answer\n-- CREATE ROLE x PASSWORD 's3cret'\nselect 42",
+            Vec::new(),
+            window,
+            cx,
+        )
+    });
+    step(handle, cx, |window, cx| {
+        QueryTab::focus_editor(&tab, window, cx)
+    });
+    step(handle, cx, |window, cx| window.press("secondary-a", cx));
+    step(handle, cx, |window, cx| {
+        window.dispatch_action(Box::new(crate::SaveSnippet), cx)
+    });
+    step(handle, cx, |window, cx| type_keys(window, "answer", cx));
+    step(handle, cx, |window, cx| window.click("save-snippet", cx));
+    step(handle, cx, |_, cx| {
+        let all = workspace.read(cx).data.local.snippets();
+        let saved = all.iter().find(|s| s.name == "answer").expect("saved");
+        assert_eq!(saved.sql, "select 42");
+        assert_eq!(
+            saved.description,
+            "The answer\nCREATE ROLE x PASSWORD '***'"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_snippet_in_the_panel_goes_in_at_the_cursor(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    let tab = tab_offering_snippets(handle, &workspace, cx);
+    step(handle, cx, |window, cx| type_keys(window, "x", cx));
+    step(handle, cx, |window, cx| {
+        window.click(button(Panel::Snippets), cx)
+    });
+    step(handle, cx, |window, cx| {
+        window.click(("snippet-row", 0usize), cx)
+    });
+    step(handle, cx, |_, cx| {
+        let t = tab.read(cx);
+        assert_eq!(t.sql(cx), format!("x{FIRST_SNIPPET}"));
+        assert_eq!(t.cursor(cx), 1 + FIRST_SNIPPET.len());
+    });
+}
+
+#[gpui_kit::test]
+fn a_snippet_opens_for_editing_without_a_query_tab(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    tab_offering_snippets(handle, &workspace, cx);
+    let opened = |ws: &Workspace, cx: &App| -> Vec<String> {
+        ws.tabs
+            .items()
+            .filter(|t| t.snippet().is_some())
+            .map(|t| t.title(cx).to_string())
+            .collect()
+    };
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| ws.close_tab(0, window, cx))
+    });
+    step(handle, cx, |window, cx| {
+        window.click(button(Panel::Snippets), cx)
+    });
+    // Clicked twice: still one tab, as the second click finds it open.
+    for _ in 0..2 {
+        step(handle, cx, |window, cx| {
+            window.click(("snippet-row", 0usize), cx)
+        });
+        step(handle, cx, |_, cx| {
+            let ws = workspace.read(cx);
+            assert!(ws.tabs.active_query().is_none());
+            assert_eq!(opened(ws, cx), ["/my-first-snippet"]);
+        });
+    }
+    // Its SQL has the focus; cmd-s saves.
+    step(handle, cx, |window, cx| type_keys(window, "x", cx));
+    step(handle, cx, |_, cx| {
+        let tab = workspace.read(cx).tabs.active().unwrap().clone();
+        assert!(tab.has_unsaved_changes(cx));
+    });
+    step(handle, cx, |window, cx| window.press("secondary-s", cx));
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            assert!(!ws.tabs.active().unwrap().has_unsaved_changes(cx));
+            let sql = ws.data.local.snippet("my-first-snippet").unwrap().sql;
+            assert!(sql.contains('x'), "{sql}");
+            // Deleting it closes its tab.
+            ws.delete_snippet("my-first-snippet", window, cx);
+            assert!(opened(ws, cx).is_empty());
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn pinned_tabs_stand_left_of_the_others(cx: &mut TestAppContext) {
+    let (handle, workspace) = open(cx);
+    step(handle, cx, |window, cx| {
+        workspace.update(cx, |ws, cx| {
+            while !ws.tabs.is_empty() {
+                ws.remove_tab(0, window, cx);
+            }
+            for title in ["a", "b", "c", "d"] {
+                ws.open_sql(title, "", window, cx);
+            }
+            ws.tabs.join_group(1, "g");
+            ws.tabs.join_group(2, "g");
+            ws.tabs.set_active(0);
+            // Pins or unpins `title`; the order then, and that "a" stays selected.
+            let mut toggle = |title: &str, expected: &[&str]| {
+                let id = ws
+                    .tabs
+                    .items()
+                    .find(|t| t.title(cx) == title)
+                    .unwrap()
+                    .id(cx);
+                ws.toggle_tab_pin(id, cx);
+                let titles: Vec<String> = ws
+                    .tabs
+                    .items()
+                    .enumerate()
+                    .map(|(ix, t)| {
+                        let pin = if ws.tabs.is_pinned(ix) { "*" } else { "" };
+                        format!("{pin}{}", t.title(cx))
+                    })
+                    .collect();
+                assert_eq!(titles, expected);
+                assert_eq!(ws.tabs.active().unwrap().title(cx), "a");
+            };
+            toggle("d", &["*d", "a", "b", "c"]);
+            // Out of its group, after the tab pinned before it.
+            toggle("c", &["*d", "*c", "a", "b"]);
+            toggle("a", &["*d", "*c", "*a", "b"]);
+            toggle("d", &["*c", "*a", "d", "b"]);
+            toggle("a", &["*c", "a", "d", "b"]);
+            assert!(ws.tabs.group_of(0).is_none());
+            assert!(ws.tabs.group_of(3).is_some());
+        })
     });
 }

@@ -10,7 +10,7 @@ tangul keeps its settings as JSON next to each other in the config folder (macOS
 
 The trash icon next to a database in the database menu (asked first) deletes its file
 with everything else tangul keeps for it: its users and their passwords, boards,
-bookmarks and their runs, history, the assistant's chats about it, pinned tabs.
+bookmarks and their runs, its snippets, history, the assistant's chats about it, pinned tabs.
 The audit log stays.
 
 Saved changes apply right away. A file that doesn't parse is kept as you wrote it
